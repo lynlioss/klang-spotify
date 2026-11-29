@@ -12,9 +12,12 @@ import java.net.URI
 import java.util.UUID
 
 internal class RecordingSources private constructor(private val context: Context) {
-    // Accounts/catalog bind this service before a song is tapped. Unpack the fallback runtime then.
-    private val runtime = CoroutineScope(SupervisorJob() + Dispatchers.IO).async {
-        runInterruptible { ImportEngine.initializePlayback(context) }
+    // Catalog browsing and direct playback do not need to unpack yt-dlp. Start it only when the
+    // lightweight native resolver fails or the user explicitly downloads a song.
+    private val runtime by lazy {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).async {
+            runInterruptible { ImportEngine.initializePlayback(context) }
+        }
     }
     private val streams = LinkedHashMap<String, JSONObject>(16, .75f, true)
     private val matches = RecordingDatabase.get(context)
@@ -106,25 +109,11 @@ internal class RecordingSources private constructor(private val context: Context
                 .put("artist", recording.optString("artist")).put("durationMs", (recording.optDouble("duration", 0.0) * 1000).toLong()))
     }
     /** Native HTTPS audio can resolve before a Python process starts. Both paths keep recording checks. */
-    private suspend fun fastExtract(url: String, processId: String): JSONObject = supervisorScope {
-        val direct = async { runCatching { withTimeout(2_500) { YouTubeAudio.info(url.substringAfter("v=")) } } }
-        val fallback = async {
-            runCatching {
-                delay(200)
-                runtime.await()
-                playbackInfo(url, processId)
-            }
-        }
-        try {
-            kotlinx.coroutines.selects.select {
-                direct.onAwait { result -> result.getOrNull() ?: fallback.await().getOrThrow() }
-                fallback.onAwait { result -> result.getOrNull() ?: direct.await().getOrThrow() }
-            }
-        } finally {
-            direct.cancel()
-            if (fallback.isActive) { fallback.cancel(); ImportEngine.stop(processId) }
-        }
-    }
+    private suspend fun fastExtract(url: String, processId: String): JSONObject =
+        withFastPlaybackFallback(
+            direct = { YouTubeAudio.info(url.substringAfter("v=")) },
+            fallback = { runtime.await(); playbackInfo(url, processId) },
+        )
     private suspend fun playbackInfo(url: String, processId: String, flat: Boolean = false): JSONObject {
         try { return withTimeout(18_000) { runInterruptible { ImportEngine.info(url, processId, flat, playback = true) } } }
         catch (_: TimeoutCancellationException) {
@@ -185,5 +174,21 @@ internal class RecordingSources private constructor(private val context: Context
         // Klang unbinds after each RPC. Keep temporary stream URLs for subsequent seeks.
         private var instance: RecordingSources? = null
         @Synchronized fun get(context: Context) = instance ?: RecordingSources(context.applicationContext).also { instance = it }
+    }
+}
+
+/** Keep the native path cheap and ensure it finishes before starting the yt-dlp process. */
+internal suspend fun <T> withFastPlaybackFallback(
+    timeoutMs: Long = 2_500,
+    direct: suspend () -> T,
+    fallback: suspend () -> T,
+): T {
+    try {
+        return withTimeout(timeoutMs) { direct() }
+    } catch (cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        return fallback()
+    } catch (_: Exception) {
+        return fallback()
     }
 }

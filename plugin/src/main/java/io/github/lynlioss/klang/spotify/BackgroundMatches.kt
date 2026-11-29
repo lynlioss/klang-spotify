@@ -71,7 +71,8 @@ internal object BackgroundMatches {
                     manager.enqueueUniqueWork(WORK, if (retrying) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE,
                         OneTimeWorkRequestBuilder<RecordingMatchWorker>()
                             .setInputData(workDataOf("generation" to generation, "account" to AccountVault.get(app).revision("spotify")))
-                            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build())
+                            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
+                                .setRequiresBatteryNotLow(true).setRequiresCharging(true).setRequiresDeviceIdle(true).build())
                             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).build()).result.get()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -83,7 +84,7 @@ internal object BackgroundMatches {
     class PreparationYielded : Exception()
 }
 
-/** Four independent searches share a durable queue and immediately yield to foreground playback. */
+/** A single background search shares a durable queue and yields to foreground playback. */
 class RecordingMatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val database = RecordingDatabase.get(applicationContext)
@@ -96,7 +97,7 @@ class RecordingMatchWorker(context: Context, params: WorkerParameters) : Corouti
         fun active() = !isStopped && System.currentTimeMillis() < deadline && vault.revision("spotify") == account && database.generation == generation
         try {
             coroutineScope {
-                List(4) { async {
+                List(1) { async {
                     while (active()) {
                         val task = database.claimMatches(account, 1, generation).firstOrNull() ?: break
                         try {

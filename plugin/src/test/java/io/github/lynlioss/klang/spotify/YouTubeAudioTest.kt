@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.*
 
 class YouTubeAudioTest {
     private val videoId = "abcdefghijk"
@@ -54,5 +55,48 @@ class YouTubeAudioTest {
         assertEquals(recordingCacheKey(videoId, first), recordingCacheKey(videoId, refreshed))
         assertNotEquals(recordingCacheKey(videoId, first), recordingCacheKey(videoId, JSONObject(first.toString()).put("format_id", "140")))
         assertNull(recordingCacheKey(videoId, JSONObject(first.toString()).put("url", "https://r1.googlevideo.com/file?expire=100")))
+    }
+
+    @Test fun successfulDirectPlaybackNeverStartsTheHeavyFallback() = runBlocking {
+        var fallbacks = 0
+        val result = withFastPlaybackFallback(
+            direct = { "native audio" },
+            fallback = { fallbacks++; "yt-dlp audio" },
+        )
+        assertEquals("native audio", result)
+        assertEquals(0, fallbacks)
+    }
+
+    @Test fun failedDirectPlaybackStartsExactlyOneFallbackAfterItFinishes() = runBlocking {
+        val order = mutableListOf<String>()
+        val result = withFastPlaybackFallback(
+            direct = { order += "direct"; throw IllegalStateException("not available") },
+            fallback = { order += "fallback"; "yt-dlp audio" },
+        )
+        assertEquals("yt-dlp audio", result)
+        assertEquals(listOf("direct", "fallback"), order)
+    }
+
+    @Test fun cancellationNeverStartsTheFallback() = runBlocking {
+        var fallbacks = 0
+        val task = async {
+            withFastPlaybackFallback(
+                direct = { awaitCancellation() },
+                fallback = { fallbacks++; "yt-dlp audio" },
+            )
+        }
+        yield()
+        task.cancelAndJoin()
+        assertEquals(0, fallbacks)
+    }
+
+    @Test fun directResolutionTimeoutStartsOneFallbackWithoutRunningBothPaths() = runBlocking {
+        val order = mutableListOf<String>()
+        val result = withFastPlaybackFallback(timeoutMs = 10,
+            direct = { try { delay(5_000); "native audio" } finally { order += "direct-finished" } },
+            fallback = { order += "fallback"; "yt-dlp audio" },
+        )
+        assertEquals("yt-dlp audio", result)
+        assertEquals(listOf("direct-finished", "fallback"), order)
     }
 }

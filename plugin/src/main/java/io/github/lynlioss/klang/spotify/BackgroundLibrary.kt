@@ -33,7 +33,10 @@ internal object BackgroundLibrary {
                     val previous = last
                     if (!force && previous?.first == account && previous.second == generation && now - previous.third < 10 * 60_000) return@withLock
                     val manager = WorkManager.getInstance(app)
-                    val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()
+                    // Scanning a whole account is optional metadata work; leave phone playback
+                    // responsive and avoid spending battery on it away from a charger.
+                    val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiresBatteryNotLow(true).setRequiresCharging(true).setRequiresDeviceIdle(true).build()
                     manager.enqueueUniqueWork(WORK, if (force) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
                         OneTimeWorkRequestBuilder<LibraryScanWorker>().setConstraints(constraints)
                             .setInputData(workDataOf("account" to account, "force" to force, "generation" to generation))
@@ -73,7 +76,7 @@ class LibraryScanWorker(context: Context, params: WorkerParameters) : CoroutineW
             database.seedLibrary(account, generation, force = runAttemptCount == 0 && inputData.getBoolean("force", false))
             BackgroundMatches.start(applicationContext)
             coroutineScope {
-                List(3) { async {
+                List(1) { async {
                     while (active()) {
                         val task = database.claimLibrary(account, 1, generation).firstOrNull() ?: break
                         try {
