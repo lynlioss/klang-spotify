@@ -98,10 +98,13 @@ def verify_apk(path, abi='arm64-v8a'):
         for name in ('libpython.so', NATIVE_SUPPORT):
             verify_elf(apk.read(prefix + name), abi, prefix + name)
         verify_python_bundle(apk.read(prefix + 'libpython.zip.so'), abi)
-        extractor = 'res/raw/playback_extractor'
-        assert extractor in names, f'Missing bundled playback extractor: {extractor}'
-        digest = hashlib.sha256(apk.read(extractor)).hexdigest()
-        assert digest == PLAYBACK_EXTRACTOR_SHA256, f'Bundled playback extractor checksum mismatch: {digest}'
+        # Release resource shrinking obfuscates compiled resource filenames (for example,
+        # res/wV), while the resources table preserves the playback_extractor resource ID.
+        # Verify by content so this check works against the actual optimized APK.
+        extractor_entries = [name for name in names if name.startswith('res/')]
+        assert any(hashlib.sha256(apk.read(name)).hexdigest() == PLAYBACK_EXTRACTOR_SHA256
+                   for name in extractor_entries), \
+            'Missing bundled playback extractor with the expected checksum'
 
 
 if __name__ == '__main__':

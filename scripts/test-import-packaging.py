@@ -167,15 +167,20 @@ class ImportPackagingTest(unittest.TestCase):
                     guard.verify_python_bundle(zipped(nested), 'arm64-v8a')
 
     def test_extractor_missing_or_wrong_checksum_is_rejected(self):
-        for data, error in ((None, 'Missing bundled playback extractor'), (b'corrupt extractor', 'checksum mismatch')):
+        for data in (None, b'corrupt extractor'):
             with self.subTest(data=data):
                 entries = self.apk_entries()
                 if data is None:
                     del entries['res/raw/playback_extractor']
                 else:
                     entries['res/raw/playback_extractor'] = data
-                with self.assertRaisesRegex(AssertionError, error):
+                with self.assertRaisesRegex(AssertionError, 'Missing bundled playback extractor'):
                     self.verify_apk(entries)
+
+    def test_shrunk_resource_filename_is_accepted(self):
+        entries = self.apk_entries()
+        entries['res/wV'] = entries.pop('res/raw/playback_extractor')
+        self.verify_apk(entries)
 
     def test_release_size_limit_is_retained(self):
         with tempfile.TemporaryDirectory() as folder:
