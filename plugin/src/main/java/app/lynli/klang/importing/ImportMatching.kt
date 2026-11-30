@@ -45,6 +45,9 @@ internal suspend fun findRecording(
                 throw cancelled
             } catch (cancelled: com.yausername.youtubedl_android.YoutubeDL.CanceledException) {
                 throw cancelled
+            } catch (error: ImportEngineException) {
+                // A broken runtime cannot be fixed by trying more recordings.
+                throw error
             } catch (error: Exception) {
                 lastFailure = error
             }

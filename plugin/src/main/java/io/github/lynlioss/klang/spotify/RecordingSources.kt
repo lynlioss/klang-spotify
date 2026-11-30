@@ -67,6 +67,7 @@ internal class RecordingSources private constructor(private val context: Context
                 info = findRecording(song, saved, searchVideos = { emptyList() },
                     extract = { url -> fastExtract(url, processId) })
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: ImportEngineException) { throw error }
             catch (_: Exception) { runCatching { matches.reject(song, account) } }
         }
         if (info == null) {
@@ -77,6 +78,7 @@ internal class RecordingSources private constructor(private val context: Context
                     info = findRecording(song, cached, searchVideos = { emptyList() },
                         extract = { url -> fastExtract(url, processId) })
                 } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: ImportEngineException) { throw error }
                 catch (_: Exception) { /* Fall back to a search for this exact song. */ }
             }
         }
@@ -113,6 +115,11 @@ internal class RecordingSources private constructor(private val context: Context
         withFastPlaybackFallback(
             direct = { YouTubeAudio.info(url.substringAfter("v=")) },
             fallback = { runtime.await(); playbackInfo(url, processId) },
+            onDirectFailure = { error ->
+                // Never log signed stream URLs, Spotify metadata or account credentials.
+                val reason = (error as? DirectAudioException)?.message ?: error.javaClass.simpleName
+                android.util.Log.i("KlangSpotifyPlayback", "Direct audio fallback: $reason")
+            },
         )
     private suspend fun playbackInfo(url: String, processId: String, flat: Boolean = false): JSONObject {
         try { return withTimeout(18_000) { runInterruptible { ImportEngine.info(url, processId, flat, playback = true) } } }
@@ -179,16 +186,19 @@ internal class RecordingSources private constructor(private val context: Context
 
 /** Keep the native path cheap and ensure it finishes before starting the yt-dlp process. */
 internal suspend fun <T> withFastPlaybackFallback(
-    timeoutMs: Long = 2_500,
+    timeoutMs: Long = 4_500,
     direct: suspend () -> T,
     fallback: suspend () -> T,
+    onDirectFailure: (Exception) -> Unit = {},
 ): T {
     try {
         return withTimeout(timeoutMs) { direct() }
     } catch (cancelled: CancellationException) {
         currentCoroutineContext().ensureActive()
+        onDirectFailure(cancelled)
         return fallback()
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        onDirectFailure(error)
         return fallback()
     }
 }

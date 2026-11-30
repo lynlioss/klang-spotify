@@ -38,7 +38,7 @@ internal object ImportHttp {
             .post(json.toRequestBody("application/json; charset=utf-8".toMediaType())).build(), httpClient,
     )
 
-    private suspend fun execute(request: Request, httpClient: OkHttpClient): String = suspendCancellableCoroutine { continuation ->
+    internal suspend fun execute(request: Request, httpClient: OkHttpClient): String = suspendCancellableCoroutine { continuation ->
         val call = httpClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {

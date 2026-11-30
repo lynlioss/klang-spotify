@@ -27,8 +27,8 @@ internal fun tagInfo(info: JSONObject, song: ImportSong) {
     }
 }
 
-internal class ImportEngineException(cause: LinkageError) : Exception(
-    "The bundled download engine couldn't start. Update Klang and try again.", cause,
+internal class ImportEngineException(cause: Throwable) : Exception(
+    "Spotify Sync's playback engine couldn't start. Update the Spotify Sync plugin and try again.", cause,
 )
 
 internal fun importError(error: Exception): String {

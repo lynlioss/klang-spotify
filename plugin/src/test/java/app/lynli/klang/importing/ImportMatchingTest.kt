@@ -74,6 +74,21 @@ class ImportMatchingTest {
         assertEquals("9PumlOWjXMM", full.getString("id"))
     }
 
+    @Test fun brokenEngineStopsBeforeRetryingCandidatesOrSearching() = runBlocking {
+        val first = catalog().first()
+        val second = JSONObject(first.toString()).put("id", "9PumlOWjXMM")
+        var attempted = 0
+        val failure = ImportEngineException(java.io.IOException("Native runtime unavailable"))
+        val error = runCatching {
+            findRecording(song, listOf(first, second), searchVideos = { error("Must not search with a broken engine") }) {
+                attempted++
+                throw failure
+            }
+        }.exceptionOrNull()
+        assertSame(failure, error)
+        assertEquals(1, attempted)
+    }
+
     @Test fun linkedVideoKeepsItsSourceWhileReceivingAlbumMetadata() {
         val linked = song.copy(sourceId = "youtube:9PumlOWjXMM", url = "https://music.youtube.com/watch?v=9PumlOWjXMM",
             album = "", spotify = false)

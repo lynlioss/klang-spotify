@@ -1,4 +1,7 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose"); id("org.jetbrains.kotlin.plugin.serialization") }
+// Run native subprocesses on the emulator's CPU instead of relying on ARM translation.
+val runtimeAbi = providers.gradleProperty("runtimeAbi").getOrElse("arm64-v8a")
+require(runtimeAbi in setOf("arm64-v8a", "x86_64")) { "runtimeAbi must be arm64-v8a or x86_64" }
 if (System.getenv("PLUGIN_REQUIRE_RELEASE_SIGNING").toBoolean() && System.getenv("PLUGIN_KEYSTORE_FILE").isNullOrBlank()) {
     throw GradleException("Release signing is required. Configure PLUGIN_KEYSTORE_FILE and PLUGIN_KEYSTORE_PASSWORD.")
 }
@@ -12,9 +15,9 @@ android {
         applicationId = "io.github.lynlioss.klang.spotify"
         minSdk = 36
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.2.2"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 10
+        versionName = "1.2.3"
+        ndk { abiFilters += runtimeAbi }
     }
     signingConfigs { create("release") {
         storeFile = file(System.getenv("PLUGIN_KEYSTORE_FILE") ?: "../release.jks")

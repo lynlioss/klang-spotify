@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.*
 import app.lynli.klang.importing.ImportEngine
+import app.lynli.klang.importing.ImportEngineException
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -96,6 +97,7 @@ class SpotifySourceService : Service() {
         } finally { pipe.forEach { runCatching { it.close() } } }
     }
     private fun userError(e: Exception): String = when (e) {
+        is ImportEngineException -> e.message.orEmpty()
         is moe.rukamori.archivetune.spotify.Spotify.SpotifyException -> when (e.statusCode) {
             401 -> "Spotify login expired. Log in again in the plugin's settings."
             403 -> "Spotify denied this request for your account or this playlist."

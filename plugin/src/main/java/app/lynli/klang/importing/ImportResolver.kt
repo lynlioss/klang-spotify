@@ -1,9 +1,12 @@
 package app.lynli.klang.importing
 
 import android.content.Context
+import android.os.Build
+import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -13,10 +16,45 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 
 internal object ImportEngine {
+    private val pythonRuntime = PythonRuntime()
+    private var playbackReady = false
+
     @Synchronized
     fun initializePlayback(context: Context) {
-        try { YoutubeDL.init(context.applicationContext) }
-        catch (error: LinkageError) { throw ImportEngineException(error) }
+        if (playbackReady) return
+        val app = context.applicationContext
+        val python = java.io.File(app.noBackupFilesDir, "youtubedl-android/packages/python")
+        var stage = "initialize"
+        fun report(current: String, ready: Boolean) {
+            stage = current
+            Log.i("KlangPython", "stage=$current abi=${Build.SUPPORTED_ABIS.joinToString(",")} ready=$ready")
+        }
+        try {
+            YoutubeDL.init(app)
+            pythonRuntime.ensureReady(python, java.io.File(app.applicationInfo.nativeLibraryDir), app.cacheDir,
+                repair = {
+                    check(!python.exists() || python.deleteRecursively()) { "Couldn't replace the incomplete Python runtime." }
+                    // init() caches success in memory, whereas this public method actually unpacks again.
+                    YoutubeDL.initPython(app, python)
+                }, report = ::report)
+            report("extractor", false)
+            BundledExtractor.install(app)
+            playbackReady = true
+            report("ready", true)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: java.io.InterruptedIOException) {
+            throw error
+        } catch (error: Exception) {
+            report("$stage-failed", false)
+            throw if (error is ImportEngineException) error else ImportEngineException(error)
+        } catch (error: LinkageError) {
+            report("$stage-failed", false)
+            throw ImportEngineException(error)
+        }
     }
     @Synchronized
     fun initialize(context: Context) {

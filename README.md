@@ -18,7 +18,7 @@ Spotify Premium is not required by this plugin for YouTube playback. Qobuz playb
 
 ## Install
 
-Use a Klang build containing the API 1 music source extension. Both APKs target Android 16 and newer; the plugin currently packages ARM64 only.
+Use a Klang build containing the API 1 music source extension. Both APKs target Android 16 and newer; the phone release packages ARM64. Emulator builds can select `-PruntimeAbi=x86_64`.
 
 1. Open Klang → Settings → Plugins → Recommended plugins → **Spotify Sync** → Install.
 2. Finish the Android APK installer, return to Klang and enable the plugin.
@@ -52,7 +52,7 @@ Klang prepares visible songs plus the next ten and previous two queue songs in t
 
 Matching device files take priority for Spotify songs, including inside provider playlists and restored queues. Search and library rows merge while Spotify IDs and playlist occurrences remain available for provider actions. Cached catalog pages render before background network refreshes, with more rows loaded on scroll. Artwork is reused by cover identity. Cold service requests still take time, and Klang shows its expressive loading indicator while preparing or buffering. Daily extractor updates remain outside playback. The APK uses Android’s default application icon; the Spotify mark remains in Klang’s plugin UI.
 
-The tests exercise catalog metadata, playlist identity/permissions, matching, Qobuz signatures and preview rejection. CI checks release ZIP reflection and ARM64 runtime packaging. Authenticated Spotify/Qobuz login, playback, seeking, background playback and airplane-mode downloads still need device verification; passing compilation does not establish current service behavior. Spotify's collaborative/public/cover endpoints also depend on server permissions. This repository makes no claim of Spotify approval or Terms of Service compliance.
+The tests exercise catalog metadata, playlist identity/permissions, matching, Qobuz signatures and preview rejection. CI checks release ZIP reflection, the bundled Python runtime and ABI-matched native libraries. The default release is ARM64; build an x86_64 emulator APK with `./gradlew :plugin:assembleDebug -PruntimeAbi=x86_64`. Authenticated Spotify/Qobuz login, playback, seeking, background playback and airplane-mode downloads still need device verification; passing compilation does not establish current service behavior. Spotify's collaborative/public/cover endpoints also depend on server permissions. This repository makes no claim of Spotify approval or Terms of Service compliance.
 
 ## Community plugins and research
 

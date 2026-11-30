@@ -31,7 +31,7 @@ class YouTubeAudioTest {
         rejected.forEach { format -> assertThrows(IllegalArgumentException::class.java) { YouTubeAudio.parse(videoId, response(format)) } }
     }
     @Test fun unavailableOrWrongRecordingsCannotBeReturnedAsStreams() {
-        assertThrows(IllegalArgumentException::class.java) { YouTubeAudio.parse(videoId,
+        assertThrows(DirectAudioException::class.java) { YouTubeAudio.parse(videoId,
             response(format()).put("playabilityStatus", JSONObject().put("status", "LOGIN_REQUIRED"))) }
         val wrong = response(format())
         wrong.getJSONObject("videoDetails").put("videoId", "wrongvideo1")
@@ -98,5 +98,49 @@ class YouTubeAudioTest {
         )
         assertEquals("yt-dlp audio", result)
         assertEquals(listOf("direct-finished", "fallback"), order)
+    }
+
+    @Test fun directRequestKeepsTheUpstreamMusicClientContract() {
+        val request = YouTubeAudio.playerRequest(videoId)
+        assertEquals("music.youtube.com", request.url.host)
+        assertEquals("https://music.youtube.com", request.header("X-Origin"))
+        assertEquals("https://music.youtube.com/", request.header("Referer"))
+        assertEquals("1", request.header("X-Goog-Api-Format-Version"))
+        val buffer = okio.Buffer()
+        requireNotNull(request.body).writeTo(buffer)
+        val body = JSONObject(buffer.readUtf8())
+        assertEquals(videoId, body.getString("videoId"))
+        val context = body.getJSONObject("context")
+        assertEquals("32", context.getJSONObject("client").get("androidSdkVersion"))
+        assertTrue(context.getJSONObject("request").getBoolean("useSsl"))
+        assertFalse(context.getJSONObject("user").getBoolean("lockedSafetyMode"))
+    }
+
+    @Test fun rejectedPreferredFormatDoesNotDiscardOtherPlayableDirectAudio() = runBlocking {
+        val info = YouTubeAudio.parse(videoId, response(format(251), format(250).put("bitrate", 70000)))
+        val attempted = mutableListOf<String>()
+        info.getJSONArray("formats").let { formats ->
+            for (index in 0 until formats.length()) {
+                val candidate = formats.getJSONObject(index)
+                candidate.put("url", candidate.getString("url") + "&itag=" + candidate.getString("format_id"))
+            }
+        }
+        val result = YouTubeAudio.accessibleAudio(info) { url ->
+            attempted += url
+            if (url.endsWith("251")) throw DirectAudioException("Direct audio HTTP 403")
+        }
+        assertEquals(2, attempted.size)
+        assertEquals("250", selectOriginalAudio(result).id)
+        assertEquals(1, result.getJSONArray("formats").length())
+    }
+
+    @Test fun twoValidNetworkStepsFitTheDirectPlaybackBudget() = runBlocking {
+        var fallbacks = 0
+        val result = withFastPlaybackFallback(
+            direct = { delay(1_500); delay(1_100); "native audio" },
+            fallback = { fallbacks++; "yt-dlp audio" },
+        )
+        assertEquals("native audio", result)
+        assertEquals(0, fallbacks)
     }
 }
