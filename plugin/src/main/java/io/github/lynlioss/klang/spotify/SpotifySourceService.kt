@@ -63,7 +63,15 @@ class SpotifySourceService : Service() {
                                 JSONObject().put("ok", true)
                             }
                             "stream.resolve" -> withTimeout(50_000) {
-                                sources.resolve(args.getJSONObject("item"), key, args.optBoolean("refresh"), playback).also { it.remove("info") }
+                                val trace = if (playback && args.optBoolean("playbackDiagnostics")) PlaybackTrace { diagnostic ->
+                                    runCatching {
+                                        reply.send(Message.obtain(null, 11).apply {
+                                            data = Bundle().apply { putString("token", token); putBundle("diagnostic", diagnostic) }
+                                        })
+                                    }
+                                } else null
+                                sources.resolve(args.getJSONObject("item"), key, args.optBoolean("refresh"), playback,
+                                    trace = trace).also { it.remove("info") }
                             }
                             else -> withTimeout(85_000) { catalog.call(operation, args) }
                         }

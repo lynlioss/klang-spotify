@@ -35,11 +35,13 @@ internal object YouTubeAudio {
             .header("Origin", ORIGIN).header("X-Origin", ORIGIN).header("Referer", "$ORIGIN/")
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
     }
-    suspend fun info(id: String): JSONObject {
-        val response = JSONObject(ImportHttp.execute(playerRequest(id), http))
-        val info = parse(id, response)
+    suspend fun info(id: String, trace: PlaybackTrace? = null): JSONObject {
+        val info = trace.measure("direct_player") {
+            val response = JSONObject(ImportHttp.execute(playerRequest(id), http))
+            parse(id, response)
+        }
         // A direct URL is useful only if the CDN actually permits this client to open it.
-        return playable(info)
+        return trace.measure("probe_audio") { playable(info) }
     }
 
     suspend fun playable(info: JSONObject): JSONObject = accessibleAudio(info, ::probe)

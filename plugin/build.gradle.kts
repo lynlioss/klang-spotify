@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.lynlioss.klang.spotify"
         minSdk = 36
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.2.4"
+        versionCode = 12
+        versionName = "1.2.5"
         ndk { abiFilters += runtimeAbi }
     }
     signingConfigs { create("release") {

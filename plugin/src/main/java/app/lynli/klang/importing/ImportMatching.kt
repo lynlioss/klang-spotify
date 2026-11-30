@@ -84,4 +84,4 @@ internal fun catalogArtwork(candidate: JSONObject): String? {
 }
 
 /** An account or connection-wide refusal also applies to another candidate or search. */
-internal class PlaybackAccessException(message: String) : java.io.IOException(message)
+internal class PlaybackAccessException(message: String, val code: String) : java.io.IOException(message)
