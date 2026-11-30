@@ -88,8 +88,9 @@ internal object ImportEngine {
         addOption("--extractor-retries", 2)
     }
 
-    fun info(url: String, processId: String, flat: Boolean = false, playback: Boolean = false): JSONObject {
+    fun info(url: String, processId: String, flat: Boolean = false, playback: Boolean = false, cookies: java.io.File? = null): JSONObject {
         val request = request(url).apply {
+            cookies?.let { addOption("--cookies", it.absolutePath) }
             if (playback) {
                 addOption("--socket-timeout", 8)
                 addOption("--retries", 1)

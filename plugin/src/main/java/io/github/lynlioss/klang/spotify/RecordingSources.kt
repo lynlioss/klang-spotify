@@ -20,11 +20,12 @@ internal class RecordingSources private constructor(private val context: Context
         try {
             require(item.optBoolean("available", true) && !item.optBoolean("local")) { "This Spotify item isn't available for matching." }
             val vault = AccountVault.get(context)
-            val account = vault.revision("spotify") to vault.revision("qobuz")
+            fun revisions() = Triple(vault.revision("spotify"), vault.revision("qobuz"), vault.revision("youtube"))
+            val account = revisions()
             val preference = playbackPreference(prefs.getString("source", null), vault.qobuzConnected())
             val format = prefs.getInt("qobuzFormat", 27)
             val key = item.getString("id") + ":" + preference + ":" + format +
-                ":" + account.first + ":" + account.second
+                ":" + account.first + ":" + account.second + ":" + account.third
             val generation = matches.generation
             return locks.withRecording(key) {
                 if (!forDownload) synchronized(streams) {
@@ -41,7 +42,7 @@ internal class RecordingSources private constructor(private val context: Context
                     qobuz ?: if (preference == "qobuz") error("Qobuz has no accessible matching recording for this song.")
                         else youtube(item, processId, account.first, generation, forDownload)
                 }
-                require(account == (vault.revision("spotify") to vault.revision("qobuz"))) { "The playback account changed. Retry this song." }
+                require(account == revisions()) { "The playback account changed. Retry this song." }
                 if (!forDownload) synchronized(streams) {
                     if (generation != matches.generation) return@withRecording result
                     streams[key] = JSONObject(result.toString())
@@ -64,7 +65,9 @@ internal class RecordingSources private constructor(private val context: Context
             playbackInfo("ytsearch5:${song.artist} ${song.title} official audio", processId, flat = true)
                 .optJSONArray("entries")?.objects().orEmpty()
         }, extract = { url ->
-            if (forDownload) runInterruptible { ImportEngine.info(url, processId) } else fastExtract(url, processId)
+            if (forDownload) runInterruptible {
+                YouTubeSession.withCookies(context) { ImportEngine.info(url, processId, cookies = it) }
+            } else fastExtract(url, processId)
         })
         runCatching { matches.saveVerified(item, account, recording, generation) }
         val audio = selectOriginalAudio(recording)
@@ -82,20 +85,29 @@ internal class RecordingSources private constructor(private val context: Context
                 .put("artist", recording.optString("artist")).put("album", recording.optString("album")).put("durationMs", (recording.optDouble("duration", 0.0) * 1000).toLong()))
     }
     /** Native HTTPS audio can resolve before a Python process starts. Both paths keep recording checks. */
-    private suspend fun fastExtract(url: String, processId: String): JSONObject =
-        withFastPlaybackFallback(
+    private suspend fun fastExtract(url: String, processId: String): JSONObject {
+        suspend fun extracted() = YouTubeAudio.playable(playbackInfo(url, processId))
+        if (YouTubeSession.connected(context)) return extracted()
+        return withFastPlaybackFallback(
             direct = { YouTubeAudio.info(url.substringAfter("v=")) },
-            fallback = { YouTubeAudio.playable(playbackInfo(url, processId)) },
+            fallback = { extracted() },
             onDirectFailure = { error ->
                 // Never log signed stream URLs, Spotify metadata or account credentials.
                 val reason = (error as? DirectAudioException)?.message ?: error.javaClass.simpleName
                 android.util.Log.i("KlangSpotifyPlayback", "Direct audio fallback: $reason")
             },
         )
+    }
     private suspend fun playbackInfo(url: String, processId: String, flat: Boolean = false): JSONObject {
         // Initialization can be retried after an interrupted install or transient I/O failure.
         runInterruptible { ImportEngine.initializePlayback(context) }
-        try { return withTimeout(22_000) { runInterruptible { ImportEngine.info(url, processId, flat, playback = true) } } }
+        try {
+            return withTimeout(22_000) {
+                runInterruptible {
+                    YouTubeSession.withCookies(context) { ImportEngine.info(url, processId, flat, playback = true, cookies = it) }
+                }
+            }
+        }
         catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             throw java.io.IOException("The recording request timed out.")
@@ -103,7 +115,9 @@ internal class RecordingSources private constructor(private val context: Context
         catch (error: com.yausername.youtubedl_android.YoutubeDLException) {
             val detail = error.message.orEmpty()
             val message = when {
-                detail.contains("sign in", true) || detail.contains("login", true) -> throw PlaybackAccessException("YouTube requires sign-in to play this recording on this connection.")
+                detail.contains("sign in", true) || detail.contains("login", true) -> throw PlaybackAccessException(
+                    if (YouTubeSession.connected(context)) "YouTube refused the saved session. Update it in Spotify Sync settings."
+                    else "YouTube requires sign-in on this connection. Add your YouTube session in Spotify Sync settings.")
                 detail.contains("429") -> throw PlaybackAccessException("YouTube is limiting playback requests. Try again in a few minutes.")
                 detail.contains("private", true) || detail.contains("unavailable", true) -> "This recording is unavailable on YouTube."
                 else -> "YouTube did not return a playable audio stream for this recording."

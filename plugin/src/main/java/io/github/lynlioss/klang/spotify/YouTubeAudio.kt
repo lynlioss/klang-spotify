@@ -68,7 +68,11 @@ internal object YouTubeAudio {
                         "album", "duration", "explicit", "thumbnail", "webpage_url", "nativePlayback")) {
                         if (!info.isNull(key)) put(key, info.get(key))
                     }
-                    put("formats", JSONArray().put(JSONObject(selected.toString()).put("http_headers", headers)))
+                    val format = JSONObject().put("http_headers", headers)
+                    for (key in listOf("format_id", "url", "vcodec", "acodec", "abr", "tbr", "filesize", "lastModified")) {
+                        if (!selected.isNull(key)) format.put(key, selected.get(key))
+                    }
+                    put("formats", JSONArray().put(format))
                 }
             } catch (error: IOException) {
                 lastFailure = error

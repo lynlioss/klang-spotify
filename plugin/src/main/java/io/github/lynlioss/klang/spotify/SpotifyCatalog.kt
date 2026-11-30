@@ -26,6 +26,7 @@ internal class SpotifyCatalog(private val context: Context) {
                 val prefs = context.getSharedPreferences("source_preferences", Context.MODE_PRIVATE)
                 append(vault.revision("qobuz")); append(':'); append(playbackPreference(prefs.getString("source", null), vault.qobuzConnected()))
                 append(':'); append(prefs.getInt("qobuzFormat", 27))
+                vault.revision("youtube").takeUnless { it == "anonymous" }?.let { append(':'); append(it) }
             })
         if (operation == "account.logout") { vault.spotifyLogout(); return JSONObject().put("ok", true) }
         // Song properties ask for the cached link state only; never touch the network or require a session.

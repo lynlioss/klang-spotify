@@ -25,6 +25,8 @@ Use a Klang build containing the API 1 music source extension. Both APKs target 
 3. Open the plugin's detail page → **Accounts & playback settings** → **Connect Spotify**.
 4. Your Spotify music appears in Klang’s Home, Search and Library pages. YouTube Music is the default; connect Qobuz in account settings to use lossless recordings, with optional YouTube fallback.
 
+If YouTube requests sign-in, open **Accounts & playback settings → YouTube session → Import YouTube session**. Select a Netscape-format cookies.txt exported from your own signed-in YouTube browser session. The plugin keeps only YouTube cookies in its encrypted account store. You can update or disconnect the session there. [yt-dlp cookie export instructions](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)
+
 For Qobuz, enter your email/password and your app ID with its matching secret. Passwords are used to obtain a session token and are not saved. The app pair and token are encrypted; no shared account/token pool is included. Spotify browser cookies and local browser storage are cleared when the login screen closes; only the verified session is retained in the encrypted vault.
 
 Account settings follow Klang’s Material 3 Expressive layout, with Spotify connection first and optional Qobuz settings in an expandable card. Spotify login uses a full-screen browser inside the plugin, including sign-in popups. The header follows Klang's theme, page loading shows progress, and connection failures offer Retry. After signing in, the plugin captures the Spotify session automatically; **Finish login** checks it again if needed.

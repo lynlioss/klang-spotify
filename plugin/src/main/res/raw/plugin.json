@@ -8,7 +8,7 @@
   "repository": "https://github.com/lynlioss/klang-spotify",
   "summary": "Your Spotify library, with YouTube Music and Qobuz playback.",
   "description": "Search Spotify songs, albums, artists and playlists, manage your library and playlists, and listen in Klang. Matches recordings on YouTube Music or your Qobuz account. Download matched recordings for offline listening. Install and update this plugin separately from Klang.",
-  "privacy": "Spotify login is stored encrypted in the plugin using AES-256-GCM and Android Keystore. Library requests go to Spotify; recording searches go to YouTube Music or Qobuz. Klang receives metadata, temporary stream locations and downloaded audio. Credentials stay in the plugin.",
+  "privacy": "Spotify login and optional YouTube session cookies are stored encrypted in the plugin using AES-256-GCM and Android Keystore. Library requests go to Spotify; recording searches go to YouTube Music or Qobuz. Klang receives metadata, temporary stream locations and downloaded audio. Credentials stay in the plugin.",
   "features": [
     "Spotify search and library",
     "Albums, artists and playlists",

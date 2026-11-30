@@ -10,6 +10,8 @@ import android.webkit.*
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
@@ -63,6 +65,7 @@ class SourceSettingsActivity : ComponentActivity() {
         var profile by remember { mutableStateOf<String?>(null) }
         var avatar by remember { mutableStateOf<String?>(null) }
         var qobuzProfile by remember { mutableStateOf<String?>(null) }
+        var youtubeSession by remember { mutableStateOf(false) }
         var qobuzReady by remember { mutableStateOf(false) }
         var login by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
@@ -85,12 +88,28 @@ class SourceSettingsActivity : ComponentActivity() {
         }
         suspend fun loadAccounts() {
             val stored = refresh()
+            youtubeSession = withContext(Dispatchers.IO) { YouTubeSession.connected(this@SourceSettingsActivity) }
             profile = stored["spotify_profile"]; avatar = stored["spotify_avatar"]
             qobuzProfile = stored["qobuz_profile"]; appId = stored["qobuz_app_id"].orEmpty()
             qobuzReady = listOf("qobuz_app_id", "qobuz_app_secret", "qobuz_token").all { !stored[it].isNullOrBlank() }
             savedAppSecret = !stored["qobuz_app_secret"].isNullOrBlank()
             source = playbackPreference(prefs.getString("source", null), qobuzReady)
             prefs.edit().putString("source", source).apply()
+        }
+        val chooseSession = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) scope.launch {
+                busy = true; error = null
+                try {
+                    withContext(Dispatchers.IO) {
+                        val jar = requireNotNull(contentResolver.openInputStream(uri)).use { youtubeCookieJar(it) }
+                        YouTubeSession.save(this@SourceSettingsActivity, jar)
+                    }
+                    youtubeSession = true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: IllegalArgumentException) { error = e.message }
+                catch (_: Exception) { error = "Couldn’t read the YouTube session file." }
+                finally { busy = false }
+            }
         }
         LaunchedEffect(Unit) {
             try {
@@ -174,7 +193,7 @@ class SourceSettingsActivity : ComponentActivity() {
                     }
                     Text("Playback", style = MaterialTheme.typography.titleMediumEmphasized)
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        PlaybackChoice("YouTube Music", "No account needed", Icons.Rounded.PlayCircle,
+                        PlaybackChoice("YouTube Music", if (youtubeSession) "Saved YouTube session" else "Public recordings", Icons.Rounded.PlayCircle,
                             source == "youtube", !busy, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)) {
                             source = "youtube"; prefs.edit().putString("source", source).apply()
                         }
@@ -182,6 +201,26 @@ class SourceSettingsActivity : ComponentActivity() {
                             Icons.Rounded.GraphicEq, source != "youtube" && qobuzReady, !busy && qobuzReady,
                             RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)) {
                             if (qobuzReady) { source = "auto"; prefs.edit().putString("source", source).apply() }
+                        }
+                    }
+                    if (source != "qobuz") Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("YouTube session", style = MaterialTheme.typography.titleMedium)
+                        Text(if (youtubeSession) "Saved on this device" else
+                            "If YouTube asks you to sign in, import a cookies.txt file exported from your signed-in YouTube browser session.",
+                            style = MaterialTheme.typography.bodyMedium)
+                        Row {
+                            TextButton({ chooseSession.launch(arrayOf("text/*", "application/octet-stream")) }, enabled = !busy) {
+                                Text(if (youtubeSession) "Update session" else "Import YouTube session")
+                            }
+                            if (youtubeSession) TextButton({ scope.launch {
+                                busy = true
+                                try {
+                                    withContext(Dispatchers.IO) { YouTubeSession.save(this@SourceSettingsActivity, null) }
+                                    youtubeSession = false
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { error = "Couldn’t remove the YouTube session." }
+                                finally { busy = false }
+                            } }, enabled = !busy) { Text("Disconnect") }
                         }
                     }
                     if (source != "youtube" && qobuzReady) Surface(shape = MaterialTheme.shapes.medium,
