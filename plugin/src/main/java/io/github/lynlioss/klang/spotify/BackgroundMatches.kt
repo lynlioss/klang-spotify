@@ -66,13 +66,14 @@ internal object BackgroundMatches {
                 // The continuation closes the enqueue/worker-completion race.
                 val unfinished = runInterruptible { manager.getWorkInfosForUniqueWork(WORK).get() }.filter { !it.state.isFinished }
                 val retrying = unfinished.isNotEmpty() && unfinished.none { it.state == WorkInfo.State.RUNNING } && unfinished.any { it.runAttemptCount > 0 }
-                if (!retrying && unfinished.size >= 2) return@launch
+                val oldConstraints = unfinished.any { it.constraints.requiresCharging() || it.constraints.requiresDeviceIdle() }
+                if (!oldConstraints && !retrying && unfinished.size >= 2) return@launch
                 runInterruptible {
-                    manager.enqueueUniqueWork(WORK, if (retrying) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    manager.enqueueUniqueWork(WORK, if (retrying || oldConstraints) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE,
                         OneTimeWorkRequestBuilder<RecordingMatchWorker>()
                             .setInputData(workDataOf("generation" to generation, "account" to AccountVault.get(app).revision("spotify")))
                             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
-                                .setRequiresBatteryNotLow(true).setRequiresCharging(true).setRequiresDeviceIdle(true).build())
+                                .setRequiresBatteryNotLow(true).build())
                             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).build()).result.get()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -96,36 +97,29 @@ class RecordingMatchWorker(context: Context, params: WorkerParameters) : Corouti
         val deadline = System.currentTimeMillis() + 8 * 60_000
         fun active() = !isStopped && System.currentTimeMillis() < deadline && vault.revision("spotify") == account && database.generation == generation
         try {
-            coroutineScope {
-                List(1) { async {
-                    while (active()) {
-                        val task = database.claimMatches(account, 1, generation).firstOrNull() ?: break
-                        try {
-                            val song = CatalogCodec.importSong(task.item)
-                            val scored = BackgroundMatches.catalogWork {
-                                // One album search serves every track on it; fall back to the song itself only when the album finds nothing.
-                                val album = withTimeout(8_000) { YouTubeCatalog.searchAlbumOrEmpty(song) }
-                                    .map { it to recordingScore(song, it) }.filter { it.second >= .8 }
-                                album.ifEmpty {
-                                    withTimeout(8_000) { YouTubeCatalog.searchOrEmpty(song) }
-                                        .map { it to recordingScore(song, it) }.filter { it.second >= .8 }
-                                }
-                            }
-                            val candidates = scored.sortedByDescending { it.second }.take(4).map { it.first }
-                            if (active()) {
-                                if (candidates.isEmpty()) database.failed(task, generation)
-                                else database.save(task, candidates, verified = false, expectedGeneration = generation)
-                            }
-                        } catch (_: BackgroundMatches.PreparationYielded) {
-                            delay(100)
-                        } catch (cancelled: CancellationException) {
-                            currentCoroutineContext().ensureActive()
-                            database.failed(task, generation)
-                        } catch (_: Exception) {
-                            if (active()) database.failed(task, generation)
-                        } finally { database.release(task, generation) }
+            while (active()) {
+                val task = database.claimMatches(account, 1, generation).firstOrNull() ?: break
+                try {
+                    val song = CatalogCodec.importSong(task.item)
+                    val candidates = BackgroundMatches.catalogWork {
+                        // One album search serves every track on it; fall back to the song itself only when the album finds nothing.
+                        val album = rankedRecordings(song, withTimeout(8_000) { YouTubeCatalog.searchAlbumOrEmpty(song) })
+                        album.ifEmpty {
+                            rankedRecordings(song, withTimeout(8_000) { YouTubeCatalog.searchOrEmpty(song) })
+                        }
                     }
-                } }.awaitAll()
+                    if (active()) {
+                        if (candidates.isEmpty()) database.failed(task, generation)
+                        else database.save(task, candidates, verified = false, expectedGeneration = generation)
+                    }
+                } catch (_: BackgroundMatches.PreparationYielded) {
+                    return@withContext Result.retry()
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    database.failed(task, generation)
+                } catch (_: Exception) {
+                    if (active()) database.failed(task, generation)
+                } finally { database.release(task, generation) }
             }
             if (vault.revision("spotify") != account || database.generation != generation || database.stats(account).pending == 0) Result.success() else Result.retry()
         } catch (cancelled: CancellationException) { throw cancelled }

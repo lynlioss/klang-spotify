@@ -125,7 +125,8 @@ class YouTubeAudioTest {
                 candidate.put("url", candidate.getString("url") + "&itag=" + candidate.getString("format_id"))
             }
         }
-        val result = YouTubeAudio.accessibleAudio(info) { url ->
+        val result = YouTubeAudio.accessibleAudio(info) { request ->
+            val url = request.url.toString()
             attempted += url
             if (url.endsWith("251")) throw DirectAudioException("Direct audio HTTP 403")
         }
@@ -142,5 +143,24 @@ class YouTubeAudioTest {
         )
         assertEquals("native audio", result)
         assertEquals(0, fallbacks)
+    }
+
+    @Test fun extractorSkipsManifestsAndVerifiesTheHeadersGivenToKlang() = runBlocking {
+        val info = YouTubeAudio.parse(videoId, response(format()))
+        val direct = info.getJSONArray("formats").getJSONObject(0)
+        direct.put("http_headers", JSONObject().put("User-Agent", "required-agent").put("Cookie", "private"))
+        info.put("formats", JSONArray().put(direct).put(JSONObject(direct.toString())
+            .put("format_id", "hls").put("protocol", "m3u8_native")))
+        val result = YouTubeAudio.accessibleAudio(info) { request ->
+            assertEquals("required-agent", request.header("User-Agent"))
+            assertEquals("bytes=0-63", request.header("Range"))
+            assertNull(request.header("Cookie"))
+        }
+        assertEquals("251", selectOriginalAudio(result).id)
+        assertFalse(result.toString().contains("private"))
+        assertFalse(isProgressiveAudio("#EXTM3U playlist".toByteArray()))
+        assertFalse(isProgressiveAudio("<html>sign in</html>".toByteArray()))
+        assertFalse(isProgressiveAudio(byteArrayOf(1)))
+        assertTrue(isProgressiveAudio(byteArrayOf(0,0,0,24) + "ftypdash".toByteArray()))
     }
 }

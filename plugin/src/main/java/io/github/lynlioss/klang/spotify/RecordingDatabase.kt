@@ -5,13 +5,16 @@ import android.content.Context
 import android.database.sqlite.SQLiteOpenHelper
 import android.database.sqlite.SQLiteDatabase
 import app.lynli.klang.importing.ImportSong
+import app.lynli.klang.importing.recordingScore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
 /** Only catalog identities/credits live on disk. Expiring audio URLs stay in memory. */
-internal fun recordingMatchKey(song: ImportSong, account: String): String = MessageDigest.getInstance("SHA-256")
+internal fun recordingMatchKey(song: ImportSong, account: String) = "$account:${song.sourceId}"
+
+private fun legacyMatchKey(song: ImportSong, account: String): String = MessageDigest.getInstance("SHA-256")
     .digest(JSONArray(listOf(account, song.sourceId, song.title, song.artist, song.album, song.durationMs, song.explicit))
         .toString().toByteArray()).joinToString("") { "%02x".format(it) }
 
@@ -27,11 +30,13 @@ internal data class MatchStatus(val state: String, val verified: Boolean, val re
 internal data class LibraryTask(val key: String, val account: String, val kind: String, val id: String, val offset: Int, val attempts: Int, val leaseUntil: Long = 0)
 
 /** Durable queue and per-song updates avoid rewriting a whole library for each recording match. */
-internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelper(context, NAME, null, 2) {
+internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelper(context, NAME, null, 3) {
     private val legacy = File(context.filesDir, "playback/recording-matches.json")
     private val cacheState = context.getSharedPreferences("recording_cache_state", Context.MODE_PRIVATE)
     @Volatile var generation = cacheState.getLong("generation", 0)
         private set
+
+    private var hasLegacyKeys: Boolean? = null
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(SCHEMA)
@@ -43,6 +48,16 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE songs ADD COLUMN leaseUntil INTEGER NOT NULL DEFAULT 0")
             createLibrary(db)
+        }
+        if (oldVersion < 3) {
+            // The same Spotify ID can have different album, duration and credit fields on different pages.
+            // Collapse duplicates in one upgrade transaction, keeping the best saved match for each ID.
+            db.execSQL("CREATE TEMP TABLE old_matches AS SELECT * FROM songs")
+            db.execSQL("DELETE FROM songs")
+            db.execSQL("""INSERT OR REPLACE INTO songs(key,account,item,candidates,verified,matchedAt,touched,priority,attempts,retryAt,leaseUntil)
+                SELECT COALESCE(account || ':' || json_extract(item,'$.id'),key), account,item,candidates,verified,matchedAt,touched,priority,attempts,retryAt,0
+                FROM old_matches ORDER BY (candidates!='[]'),verified,matchedAt,touched""")
+            db.execSQL("DROP TABLE old_matches")
         }
     }
     private fun createLibrary(db: SQLiteDatabase) {
@@ -74,6 +89,18 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
         legacy.delete(); File(legacy.parentFile, "${legacy.name}.tmp").delete()
     }
 
+    // JSON-cache imports have only the former hash. Adopt them on the first visit with matching metadata.
+    private fun songKey(song: ImportSong, account: String): String {
+        val key = recordingMatchKey(song, account)
+        val db = writableDatabase
+        if (hasLegacyKeys == null) hasLegacyKeys = db.rawQuery("SELECT 1 FROM songs WHERE item='{}' LIMIT 1", null).use { it.moveToFirst() }
+        if (hasLegacyKeys == true) {
+            val oldKey = legacyMatchKey(song, account)
+            db.execSQL("UPDATE OR IGNORE songs SET key=? WHERE key=? AND account=? AND item='{}'", arrayOf(key, oldKey, account))
+        }
+        return key
+    }
+
     @Synchronized fun enqueue(items: List<JSONObject>, account: String, priority: Int = 0, expectedGeneration: Long = generation): Boolean {
         if (expectedGeneration != generation) return false
         migrate(account)
@@ -84,7 +111,7 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
             items.filter { it.optString("kind") == "track" && it.optBoolean("available", true) && !it.optBoolean("local") }
                 .forEach { item ->
                     val song = runCatching { CatalogCodec.importSong(item) }.getOrNull() ?: return@forEach
-                    val key = recordingMatchKey(song, account)
+                    val key = songKey(song, account)
                     val clean = JSONObject().apply {
                         listOf("id", "kind", "url", "title", "artist", "album", "durationMs", "explicit", "available", "local")
                             .forEach { name -> if (item.has(name)) put(name, item.get(name)) }
@@ -103,12 +130,7 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
     }
 
     @Synchronized fun candidates(song: ImportSong, account: String): List<JSONObject> {
-        migrate(account)
-        return readableDatabase.rawQuery("SELECT candidates, matchedAt FROM songs WHERE key=? AND account=?",
-            arrayOf(recordingMatchKey(song, account), account)).use { cursor ->
-            if (!cursor.moveToFirst() || cursor.getLong(1) < System.currentTimeMillis() - MAX_AGE) emptyList() else
-                runCatching { JSONArray(cursor.getString(0)).let { list -> (0 until list.length()).map(list::getJSONObject) } }.getOrDefault(emptyList())
-        }
+        return status(song, account).candidates
     }
     @Synchronized fun save(task: MatchTask, candidates: List<JSONObject>, verified: Boolean, expectedGeneration: Long = generation) {
         if (expectedGeneration != generation) return
@@ -117,8 +139,12 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
             put("verified", if (verified) 1 else 0); put("matchedAt", System.currentTimeMillis())
             put("retryAt", 0); put("attempts", 0); put("leaseUntil", 0)
         }
-        val clause = if (verified) "key=? AND account=?" else "key=? AND account=? AND (verified=0 OR matchedAt<${System.currentTimeMillis() - MAX_AGE})"
+        val clause = if (verified) "key=? AND account=?" else "key=? AND account=? AND verified=0"
         writableDatabase.update("songs", values, clause, arrayOf(task.key, task.account))
+    }
+    @Synchronized fun saveCandidates(item: JSONObject, account: String, candidates: List<JSONObject>, expectedGeneration: Long) {
+        if (candidates.isEmpty() || !enqueue(listOf(item), account, 2, expectedGeneration)) return
+        save(MatchTask(recordingMatchKey(CatalogCodec.importSong(item), account), account, item, 0), candidates, false, expectedGeneration)
     }
     @Synchronized fun saveVerified(item: JSONObject, account: String, recording: JSONObject, expectedGeneration: Long) {
         if (expectedGeneration != generation) return
@@ -126,14 +152,10 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
         val song = CatalogCodec.importSong(item)
         save(MatchTask(recordingMatchKey(song, account), account, item, 0), listOf(recordingCredits(recording).put("catalog", true)), true, expectedGeneration)
     }
-    @Synchronized fun reject(song: ImportSong, account: String) {
-        writableDatabase.execSQL("UPDATE songs SET candidates='[]', verified=0, matchedAt=0, retryAt=0, leaseUntil=0 WHERE key=? AND account=?",
-            arrayOf(recordingMatchKey(song, account), account))
-    }
     @Synchronized fun next(account: String): MatchTask? {
         migrate(account)
         val now = System.currentTimeMillis()
-        return readableDatabase.rawQuery(NEXT_TASK, arrayOf(account, now.toString(), (now - MAX_AGE).toString(), now.toString())).use { cursor ->
+        return readableDatabase.rawQuery(NEXT_TASK, arrayOf(account, now.toString(), now.toString())).use { cursor ->
             if (!cursor.moveToFirst()) null else MatchTask(cursor.getString(0), account, JSONObject(cursor.getString(1)), cursor.getInt(2))
         }
     }
@@ -146,7 +168,7 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
         db.beginTransaction()
         try {
             val tasks = db.rawQuery(NEXT_TASK.substringBefore(" LIMIT") + " LIMIT ?",
-                arrayOf(account, now.toString(), (now - MAX_AGE).toString(), now.toString(), limit.coerceIn(1, 8).toString())).use { cursor ->
+                arrayOf(account, now.toString(), now.toString(), limit.coerceIn(1, 8).toString())).use { cursor ->
                 buildList { while (cursor.moveToNext()) add(MatchTask(cursor.getString(0), account, JSONObject(cursor.getString(1)), cursor.getInt(2))) }
             }
             tasks.forEach { db.execSQL("UPDATE songs SET leaseUntil=? WHERE key=? AND account=?", arrayOf<Any>(now + LEASE_TIME, it.key, account)) }
@@ -160,7 +182,7 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
     @Synchronized fun failed(task: MatchTask, expectedGeneration: Long) {
         if (expectedGeneration != generation) return
         val backoff = if (task.attempts == 0) 60_000L else if (task.attempts == 1) 15 * 60_000L else 24 * 60 * 60_000L
-        writableDatabase.execSQL("UPDATE songs SET attempts=attempts+1, retryAt=?, leaseUntil=0 WHERE key=? AND account=? AND (candidates='[]' OR matchedAt<${System.currentTimeMillis() - MAX_AGE})",
+        writableDatabase.execSQL("UPDATE songs SET attempts=attempts+1, retryAt=?, leaseUntil=0 WHERE key=? AND account=? AND candidates='[]'",
             arrayOf<Any>(System.currentTimeMillis() + backoff, task.key, task.account))
     }
 
@@ -227,16 +249,15 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
         val now = System.currentTimeMillis()
         return readableDatabase.rawQuery(
             "SELECT candidates, verified, matchedAt, retryAt, leaseUntil FROM songs WHERE key=? AND account=?",
-            arrayOf(recordingMatchKey(song, account), account)).use { cursor ->
+            arrayOf(songKey(song, account), account)).use { cursor ->
             if (!cursor.moveToFirst()) return MatchStatus("none", false, 0, emptyList())
             val list = runCatching { JSONArray(cursor.getString(0)) }.getOrDefault(JSONArray())
-            val candidates = (0 until list.length()).mapNotNull(list::optJSONObject)
-            val verified = cursor.getInt(1) == 1 && cursor.getLong(2) >= now - MAX_AGE
+            val candidates = (0 until list.length()).mapNotNull(list::optJSONObject).filter { recordingScore(song, it) >= .8 }
+            val verified = cursor.getInt(1) == 1 && candidates.isNotEmpty()
             val state = when {
-                candidates.isNotEmpty() && cursor.getLong(2) >= now - MAX_AGE -> "linked"
+                candidates.isNotEmpty() -> "linked"
                 cursor.getLong(4) > now -> "matching"
                 cursor.getLong(3) > now -> "waiting"
-                candidates.isNotEmpty() -> "expired"
                 else -> "queued"
             }
             MatchStatus(state, verified, cursor.getLong(3), candidates)
@@ -244,9 +265,8 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
     }
     @Synchronized fun stats(account: String): MatchStats {
         migrate(account)
-        return readableDatabase.rawQuery("SELECT COUNT(*), SUM(candidates!='[]' AND matchedAt>=?), SUM(verified=1 AND matchedAt>=?), SUM(candidates='[]' OR matchedAt<?) FROM songs WHERE account=?",
-            arrayOf((System.currentTimeMillis() - MAX_AGE).toString(), (System.currentTimeMillis() - MAX_AGE).toString(),
-                (System.currentTimeMillis() - MAX_AGE).toString(), account)).use { cursor ->
+        return readableDatabase.rawQuery("SELECT COUNT(*), SUM(candidates!='[]'), SUM(verified=1), SUM(candidates='[]') FROM songs WHERE account=?",
+            arrayOf(account)).use { cursor ->
             cursor.moveToFirst()
             MatchStats(cursor.getInt(0), cursor.getInt(1), cursor.getInt(2), cursor.getInt(3),
                 listOf("", "-wal", "-shm", "-journal").sumOf { File(context.getDatabasePath(NAME).path + it).length() })
@@ -263,9 +283,8 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
     }
     companion object {
         const val SCHEMA = "CREATE TABLE songs (key TEXT PRIMARY KEY, account TEXT NOT NULL, item TEXT NOT NULL, candidates TEXT NOT NULL DEFAULT '[]', verified INTEGER NOT NULL DEFAULT 0, matchedAt INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, retryAt INTEGER NOT NULL DEFAULT 0, leaseUntil INTEGER NOT NULL DEFAULT 0)"
-        const val NEXT_TASK = "SELECT key,item,attempts FROM songs WHERE account=? AND retryAt<=? AND (candidates='[]' OR matchedAt<?) AND leaseUntil<=? AND item!='{}' ORDER BY priority DESC, touched DESC LIMIT 1"
+        const val NEXT_TASK = "SELECT key,item,attempts FROM songs WHERE account=? AND retryAt<=? AND candidates='[]' AND leaseUntil<=? AND item!='{}' ORDER BY priority DESC, touched DESC LIMIT 1"
         private const val NAME = "recording-links.db"
-        private const val MAX_AGE = 30L * 24 * 60 * 60 * 1000
         private const val LIBRARY_AGE = 24L * 60 * 60 * 1000
         private const val LEASE_TIME = 2L * 60 * 1000
         private var instance: RecordingDatabase? = null

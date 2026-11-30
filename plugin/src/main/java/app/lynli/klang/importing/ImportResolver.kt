@@ -94,6 +94,7 @@ internal object ImportEngine {
                 addOption("--socket-timeout", 8)
                 addOption("--retries", 1)
                 addOption("--extractor-retries", 0)
+                if (!flat) addOption("-f", "bestaudio[protocol=https]")
             }
             addOption("--dump-single-json")
             addOption("--skip-download")

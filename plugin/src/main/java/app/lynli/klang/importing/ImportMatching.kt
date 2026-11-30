@@ -7,15 +7,14 @@ import org.json.JSONObject
 internal suspend fun findRecording(
     song: ImportSong,
     catalog: List<JSONObject>,
+    searchCatalog: suspend () -> List<JSONObject> = { emptyList() },
     searchVideos: suspend () -> List<JSONObject>,
     extract: suspend (String) -> JSONObject,
 ): JSONObject {
     val attempted = mutableSetOf<String>()
     var lastFailure: Exception? = null
     suspend fun tryCandidates(candidates: List<JSONObject>): JSONObject? {
-        val ranked = candidates.filter { recordingScore(song, it) >= .8 }
-            .sortedByDescending { recordingScore(song, it) +
-                (if (song.album.isNotBlank() && it.optString("album").equals(song.album, true)) .03 else 0.0) }
+        val ranked = rankedRecordings(song, candidates)
         for (candidate in ranked.take(4)) {
             val id = candidate.stringOrNull("id")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: continue
             if (!attempted.add(id)) continue
@@ -35,7 +34,7 @@ internal suspend fun findRecording(
                     if (full.stringOrNull("track") == null && recordingScore(song, full) >= .8) {
                         full.put("track", candidate.optString("title"))
                     }
-                    full.put("explicit", candidate.optBoolean("explicit"))
+                    if (full.isNull("explicit") && !candidate.isNull("explicit")) full.put("explicit", candidate.getBoolean("explicit"))
                 }
                 if (recordingScore(song, full) >= .8) {
                     selectOriginalAudio(full) // A metadata match with no accessible audio is not usable.
@@ -45,6 +44,8 @@ internal suspend fun findRecording(
                 throw cancelled
             } catch (cancelled: com.yausername.youtubedl_android.YoutubeDL.CanceledException) {
                 throw cancelled
+            } catch (error: PlaybackAccessException) {
+                throw error
             } catch (error: ImportEngineException) {
                 // A broken runtime cannot be fixed by trying more recordings.
                 throw error
@@ -55,10 +56,17 @@ internal suspend fun findRecording(
         return null
     }
     tryCandidates(catalog)?.let { return it }
+    tryCandidates(searchCatalog())?.let { return it }
     tryCandidates(searchVideos())?.let { return it }
     lastFailure?.let { throw it }
     throw IllegalArgumentException("No matching public recording found. Try the song's YouTube Music link.")
 }
+
+internal fun rankedRecordings(song: ImportSong, candidates: List<JSONObject>): List<JSONObject> =
+    candidates.map { it to recordingScore(song, it) }.filter { it.second >= .8 }
+        .sortedByDescending { (candidate, score) ->
+            score + if (song.album.isNotBlank() && candidate.optString("album").equals(song.album, true)) .03 else 0.0
+        }.map { it.first }
 
 /** Enrich a linked video without replacing it with a different recording. */
 internal fun catalogMetadata(song: ImportSong, candidates: List<JSONObject>): ImportSong {
@@ -74,3 +82,6 @@ internal fun catalogArtwork(candidate: JSONObject): String? {
     return if (runCatching { java.net.URI(url).host }.getOrNull() in setOf("lh3.googleusercontent.com", "yt3.googleusercontent.com"))
         url.replace(Regex("=w\\d+-h\\d+[^?]*$"), "=w1200-h1200-l90-rj") else url
 }
+
+/** An account or connection-wide refusal also applies to another candidate or search. */
+internal class PlaybackAccessException(message: String) : java.io.IOException(message)

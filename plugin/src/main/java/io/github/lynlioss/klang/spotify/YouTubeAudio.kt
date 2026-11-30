@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import app.lynli.klang.importing.objects
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -38,25 +39,54 @@ internal object YouTubeAudio {
         val response = JSONObject(ImportHttp.execute(playerRequest(id), http))
         val info = parse(id, response)
         // A direct URL is useful only if the CDN actually permits this client to open it.
-        return accessibleAudio(info, ::probe)
+        return playable(info)
     }
-    internal suspend fun accessibleAudio(info: JSONObject, probeAudio: suspend (String) -> Unit): JSONObject {
-        val formats = info.getJSONArray("formats")
-        val remaining = (0 until formats.length()).map(formats::getJSONObject).toMutableList()
-        var lastFailure: Exception? = null
+
+    suspend fun playable(info: JSONObject): JSONObject = accessibleAudio(info, ::probe)
+
+    /** Probe the very same progressive representation and public headers that Klang will open. */
+    internal suspend fun accessibleAudio(info: JSONObject, probeAudio: suspend (Request) -> Unit): JSONObject {
+        val remaining = info.optJSONArray("formats")?.objects().orEmpty().filter { format ->
+            isAudioUrl(format.optString("url")) && format.optString("protocol", "https") == "https" &&
+                !format.has("fragments") && format.optString("vcodec") == "none" &&
+                format.optString("acodec").let { it == "opus" || it.startsWith("mp4a.") } &&
+                !format.optBoolean("has_drm") && format.optString("format_id").isNotBlank()
+        }.toMutableList()
+        var lastFailure: IOException? = null
         while (remaining.isNotEmpty()) {
-            val candidates = JSONObject(info.toString()).put("formats", JSONArray(remaining))
-            val audio = selectOriginalAudio(candidates)
+            val audio = selectOriginalAudio(JSONObject().put("formats", JSONArray(remaining)))
             val selected = remaining.first { it.getString("format_id") == audio.id }
+            val headers = playbackHeaders(info, selected)
+            val request = Request.Builder().url(selected.getString("url")).apply {
+                headers.keys().forEach { header(it, headers.getString(it)) }
+            }.header("Range", "bytes=0-63").build()
             try {
-                probeAudio(selected.getString("url"))
-                // Downstream selection must use the format whose bytes were actually checked.
-                return candidates.put("formats", JSONArray().put(selected))
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { lastFailure = error; remaining.remove(selected) }
+                probeAudio(request)
+                // Keep only the validated stream and public matching metadata in the in-memory cache.
+                return JSONObject().apply {
+                    for (key in listOf("id", "title", "track", "artist", "artists", "channel", "uploader",
+                        "album", "duration", "explicit", "thumbnail", "webpage_url", "nativePlayback")) {
+                        if (!info.isNull(key)) put(key, info.get(key))
+                    }
+                    put("formats", JSONArray().put(JSONObject(selected.toString()).put("http_headers", headers)))
+                }
+            } catch (error: IOException) {
+                lastFailure = error
+                remaining.remove(selected)
+            }
         }
-        throw DirectAudioException("No direct audio format was accessible", lastFailure)
+        throw DirectAudioException("YouTube has no accessible progressive audio stream for this recording.", lastFailure)
     }
+
+    private fun playbackHeaders(info: JSONObject, format: JSONObject) = JSONObject().apply {
+        for (source in listOfNotNull(info.optJSONObject("http_headers"), format.optJSONObject("http_headers"))) {
+            for (key in source.keys()) {
+                val name = listOf("User-Agent", "Referer", "Origin", "Accept", "Accept-Language").firstOrNull { it.equals(key, true) } ?: continue
+                put(name, source.getString(key))
+            }
+        }
+    }
+
     internal fun parse(id: String, response: JSONObject): JSONObject {
         val status = response.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
         if (status != "OK") throw DirectAudioException("YouTube player status: ${status.take(40)}")
@@ -93,21 +123,26 @@ internal object YouTubeAudio {
         value.length <= 16_384 && uri.scheme == "https" && uri.userInfo == null &&
             uri.host?.endsWith(".googlevideo.com") == true
     }.getOrDefault(false)
-    private suspend fun probe(url: String): Unit = suspendCancellableCoroutine { continuation ->
-        val call = http.newCall(Request.Builder().url(url).header("User-Agent", AGENT).header("Range", "bytes=0-0").build())
+    private suspend fun probe(request: Request): Unit = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }
             override fun onResponse(call: Call, response: Response) {
                 val result = runCatching { response.use {
                     if (!it.isSuccessful) throw DirectAudioException("Direct audio HTTP ${it.code}")
-                    if (it.body?.byteStream()?.read() == -1 || it.body == null) throw DirectAudioException("Direct audio was empty")
+                    val prefix = it.body?.byteStream()?.readNBytes(12) ?: byteArrayOf()
+                    if (!isProgressiveAudio(prefix)) throw DirectAudioException("YouTube returned an invalid audio container.")
                 } }
                 if (continuation.isActive) continuation.resumeWith(result)
             }
         })
     }
 }
+
+internal fun isProgressiveAudio(prefix: ByteArray): Boolean =
+    prefix.size >= 12 && (prefix.copyOfRange(4, 8).decodeToString() == "ftyp" ||
+        prefix.take(4) == listOf(0x1a.toByte(), 0x45.toByte(), 0xdf.toByte(), 0xa3.toByte()))
 
 internal class DirectAudioException(message: String, cause: Throwable? = null) : IOException(message, cause)
 

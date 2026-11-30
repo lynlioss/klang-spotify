@@ -98,6 +98,7 @@ class SpotifySourceService : Service() {
     }
     private fun userError(e: Exception): String = when (e) {
         is ImportEngineException -> e.message.orEmpty()
+        is app.lynli.klang.importing.PlaybackAccessException, is YouTubePlaybackException, is DirectAudioException -> e.message.orEmpty()
         is moe.rukamori.archivetune.spotify.Spotify.SpotifyException -> when (e.statusCode) {
             401 -> "Spotify login expired. Log in again in the plugin's settings."
             403 -> "Spotify denied this request for your account or this playlist."

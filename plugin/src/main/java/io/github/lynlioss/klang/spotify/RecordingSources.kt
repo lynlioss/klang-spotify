@@ -5,25 +5,17 @@ import android.os.ParcelFileDescriptor
 import app.lynli.klang.importing.*
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.*
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.util.UUID
 
 internal class RecordingSources private constructor(private val context: Context) {
-    // Catalog browsing and direct playback do not need to unpack yt-dlp. Start it only when the
-    // lightweight native resolver fails or the user explicitly downloads a song.
-    private val runtime by lazy {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).async {
-            runInterruptible { ImportEngine.initializePlayback(context) }
-        }
-    }
     private val streams = LinkedHashMap<String, JSONObject>(16, .75f, true)
     private val matches = RecordingDatabase.get(context)
     private val locks = RecordingLocks()
     private val prefs get() = context.getSharedPreferences("source_preferences", Context.MODE_PRIVATE)
-    suspend fun resolve(item: JSONObject, processId: String, refresh: Boolean = false, playback: Boolean = true): JSONObject {
+    suspend fun resolve(item: JSONObject, processId: String, refresh: Boolean = false, playback: Boolean = true, forDownload: Boolean = false): JSONObject {
         if (playback) BackgroundMatches.playbackStarted()
         try {
             require(item.optBoolean("available", true) && !item.optBoolean("local")) { "This Spotify item isn't available for matching." }
@@ -33,8 +25,9 @@ internal class RecordingSources private constructor(private val context: Context
             val format = prefs.getInt("qobuzFormat", 27)
             val key = item.getString("id") + ":" + preference + ":" + format +
                 ":" + account.first + ":" + account.second
+            val generation = matches.generation
             return locks.withRecording(key) {
-                synchronized(streams) {
+                if (!forDownload) synchronized(streams) {
                     if (refresh) streams.remove(key)
                     streams[key]?.takeIf { it.optLong("expiresAt") > System.currentTimeMillis() + 60_000 }
                         ?.let { return@withRecording JSONObject(it.toString()) }
@@ -46,10 +39,11 @@ internal class RecordingSources private constructor(private val context: Context
                         if (preference == "qobuz") throw e else null
                     } else null
                     qobuz ?: if (preference == "qobuz") error("Qobuz has no accessible matching recording for this song.")
-                        else youtube(item, processId, account.first)
+                        else youtube(item, processId, account.first, generation, forDownload)
                 }
                 require(account == (vault.revision("spotify") to vault.revision("qobuz"))) { "The playback account changed. Retry this song." }
-                synchronized(streams) {
+                if (!forDownload) synchronized(streams) {
+                    if (generation != matches.generation) return@withRecording result
                     streams[key] = JSONObject(result.toString())
                     while (streams.size > 128) streams.remove(streams.keys.first())
                 }
@@ -57,64 +51,41 @@ internal class RecordingSources private constructor(private val context: Context
             }
         } finally { if (playback) BackgroundMatches.playbackFinished() }
     }
-    private suspend fun youtube(item: JSONObject, processId: String, account: String): JSONObject {
+    private suspend fun youtube(item: JSONObject, processId: String, account: String, generation: Long, forDownload: Boolean): JSONObject {
         val song = CatalogCodec.importSong(item)
-        var info: JSONObject? = null
-        val generation = matches.generation
         val saved = runCatching { matches.candidates(song, account) }.getOrDefault(emptyList())
-        if (saved.isNotEmpty()) {
-            try {
-                info = findRecording(song, saved, searchVideos = { emptyList() },
-                    extract = { url -> fastExtract(url, processId) })
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: ImportEngineException) { throw error }
-            catch (_: Exception) { runCatching { matches.reject(song, account) } }
-        }
-        if (info == null) {
-            // A song from an album the matcher already searched resolves without another catalog request.
-            val cached = YouTubeCatalog.cachedAlbum(song)
-            if (cached.isNotEmpty()) {
-                try {
-                    info = findRecording(song, cached, searchVideos = { emptyList() },
-                        extract = { url -> fastExtract(url, processId) })
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: ImportEngineException) { throw error }
-                catch (_: Exception) { /* Fall back to a search for this exact song. */ }
-            }
-        }
-        if (info == null) {
-            val catalog = try { withTimeout(5_000) { YouTubeCatalog.searchOrEmpty(song) } }
-                catch (_: TimeoutCancellationException) { currentCoroutineContext().ensureActive(); emptyList() }
-            info = findRecording(song, catalog, searchVideos = {
-                runtime.await()
-                playbackInfo("ytsearch5:${song.artist} ${song.title} official audio", processId, flat = true)
-                    .optJSONArray("entries")?.let { array -> (0 until array.length()).mapNotNull(array::optJSONObject) }.orEmpty()
-            }, extract = { url -> fastExtract(url, processId) })
-        }
-        val recording = requireNotNull(info)
+        val recording = findRecording(song, saved + YouTubeCatalog.cachedAlbum(song), searchCatalog = {
+            val catalog = withTimeoutOrNull(5_000) { YouTubeCatalog.searchOrEmpty(song) }.orEmpty()
+            val ranked = rankedRecordings(song, catalog)
+            // A match survives a timeout, denied URL, or cancellation while opening its audio.
+            runCatching { matches.saveCandidates(item, account, ranked, generation) }
+            ranked
+        }, searchVideos = {
+            playbackInfo("ytsearch5:${song.artist} ${song.title} official audio", processId, flat = true)
+                .optJSONArray("entries")?.objects().orEmpty()
+        }, extract = { url ->
+            if (forDownload) runInterruptible { ImportEngine.info(url, processId) } else fastExtract(url, processId)
+        })
         runCatching { matches.saveVerified(item, account, recording, generation) }
         val audio = selectOriginalAudio(recording)
+        if (forDownload) return JSONObject().put("source", "youtube").put("format", audio.description).put("info", recording)
         val formats = recording.getJSONArray("formats")
         val selected = (0 until formats.length()).map(formats::getJSONObject).first { it.optString("format_id") == audio.id }
         val url = selected.getString("url")
         require(URI(url).scheme == "https")
         val expire = URI(url).rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("expire=") }
             ?.substringAfter('=')?.toLongOrNull()?.times(1000) ?: System.currentTimeMillis() + 10 * 60_000
-        val headers = selected.optJSONObject("http_headers") ?: recording.optJSONObject("http_headers") ?: JSONObject()
-        // Account cookies and auth headers are only used in the plugin, never exported as playback credentials.
-        val safeHeaders = JSONObject()
-        listOf("User-Agent", "Referer", "Origin").forEach { name -> headers.optString(name).takeIf { it.isNotBlank() }?.let { safeHeaders.put(name, it) } }
-        return JSONObject().put("url", url).put("headers", safeHeaders).put("source", "youtube")
+        return JSONObject().put("url", url).put("headers", selected.getJSONObject("http_headers")).put("source", "youtube")
             .put("format", audio.description).put("expiresAt", expire).put("info", recording)
             .put("cacheKey", recordingCacheKey(recording.getString("id"), selected))
             .put("recordingMetadata", JSONObject().put("id", recording.getString("id")).put("title", recording.optString("track", recording.optString("title")))
-                .put("artist", recording.optString("artist")).put("durationMs", (recording.optDouble("duration", 0.0) * 1000).toLong()))
+                .put("artist", recording.optString("artist")).put("album", recording.optString("album")).put("durationMs", (recording.optDouble("duration", 0.0) * 1000).toLong()))
     }
     /** Native HTTPS audio can resolve before a Python process starts. Both paths keep recording checks. */
     private suspend fun fastExtract(url: String, processId: String): JSONObject =
         withFastPlaybackFallback(
             direct = { YouTubeAudio.info(url.substringAfter("v=")) },
-            fallback = { runtime.await(); playbackInfo(url, processId) },
+            fallback = { YouTubeAudio.playable(playbackInfo(url, processId)) },
             onDirectFailure = { error ->
                 // Never log signed stream URLs, Spotify metadata or account credentials.
                 val reason = (error as? DirectAudioException)?.message ?: error.javaClass.simpleName
@@ -122,10 +93,22 @@ internal class RecordingSources private constructor(private val context: Context
             },
         )
     private suspend fun playbackInfo(url: String, processId: String, flat: Boolean = false): JSONObject {
-        try { return withTimeout(18_000) { runInterruptible { ImportEngine.info(url, processId, flat, playback = true) } } }
+        // Initialization can be retried after an interrupted install or transient I/O failure.
+        runInterruptible { ImportEngine.initializePlayback(context) }
+        try { return withTimeout(22_000) { runInterruptible { ImportEngine.info(url, processId, flat, playback = true) } } }
         catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             throw java.io.IOException("The recording request timed out.")
+        }
+        catch (error: com.yausername.youtubedl_android.YoutubeDLException) {
+            val detail = error.message.orEmpty()
+            val message = when {
+                detail.contains("sign in", true) || detail.contains("login", true) -> throw PlaybackAccessException("YouTube requires sign-in to play this recording on this connection.")
+                detail.contains("429") -> throw PlaybackAccessException("YouTube is limiting playback requests. Try again in a few minutes.")
+                detail.contains("private", true) || detail.contains("unavailable", true) -> "This recording is unavailable on YouTube."
+                else -> "YouTube did not return a playable audio stream for this recording."
+            }
+            throw YouTubePlaybackException(message)
         }
         finally { ImportEngine.stop(processId) }
     }
@@ -135,15 +118,11 @@ internal class RecordingSources private constructor(private val context: Context
         val directory = File(context.cacheDir, "source-downloads/${UUID.randomUUID()}").apply { mkdirs() }
         try {
             progress(JSONObject().put("phase", "matching"))
-            val stream = resolve(item, processId)
-            var info = stream.getJSONObject("info")
-            val song = CatalogCodec.importSong(item)
             runInterruptible { ImportEngine.initialize(context) }
             runInterruptible { ImportEngine.refreshExtractor(context) }
-            // The downloader needs yt-dlp's complete post-processing fields, unlike Media3 playback.
-            if (info.optBoolean("nativePlayback")) info = runInterruptible {
-                ImportEngine.info(info.getString("webpage_url"), processId)
-            }
+            val stream = resolve(item, processId, forDownload = true)
+            val info = stream.getJSONObject("info")
+            val song = CatalogCodec.importSong(item)
             tagInfo(info, song)
             val audio = selectOriginalAudio(info)
             val source = File(directory, "source.json").apply { writeText(info.toString()) }
@@ -202,3 +181,5 @@ internal suspend fun <T> withFastPlaybackFallback(
         return fallback()
     }
 }
+
+internal class YouTubePlaybackException(message: String) : java.io.IOException(message)

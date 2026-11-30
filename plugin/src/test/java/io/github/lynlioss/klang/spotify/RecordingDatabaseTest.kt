@@ -185,4 +185,21 @@ class RecordingDatabaseTest {
         database.failed(requireNotNull(database.next("a")), database.generation)
         assertEquals("waiting", database.status(song, "a").state)
     }
+
+    @Test fun upgradeCollapsesMetadataVariantsAndKeepsTheVerifiedLinkAcrossRestarts() {
+        context.openOrCreateDatabase("recording-links.db", Context.MODE_PRIVATE, null).use { old ->
+            old.execSQL(RecordingDatabase.SCHEMA)
+            old.execSQL("CREATE TABLE migrations (name TEXT PRIMARY KEY)")
+            val insert = "INSERT INTO songs(key,account,item,candidates,verified,matchedAt) VALUES(?,?,?,?,?,?)"
+            old.execSQL(insert, arrayOf<Any>("old-linked", "a", item().toString(), JSONArray().put(recordingCredits(recording())).toString(), 1, 1L))
+            old.execSQL(insert, arrayOf<Any>("old-pending", "a", item().put("album", "").toString(), "[]", 0, 0L))
+            old.version = 2
+        }
+        val variant = item().put("album", "").put("durationMs", 209_900)
+        database.enqueue(listOf(variant), "a")
+        database.close(); database = RecordingDatabase(context)
+        assertEquals(1, database.stats("a").songs)
+        assertEquals(0, database.stats("a").pending)
+        assertTrue(database.status(CatalogCodec.importSong(variant), "a").verified)
+    }
 }

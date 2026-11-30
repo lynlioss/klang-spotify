@@ -262,8 +262,12 @@ class SourceSettingsActivity : ComponentActivity() {
                                 }
                             }
                             cache?.let { stats ->
-                                Text("${stats.matching.matched} linked · ${stats.matching.pending} waiting",
+                                Text("${stats.matching.matched} YouTube links · ${stats.matching.pending} waiting",
                                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                stats.audioBytes?.let { bytes ->
+                                    Text("Buffered audio · ${Formatter.formatFileSize(this@SourceSettingsActivity, bytes)}",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                }
                                 if (stats.scanning || stats.matching.pending > 0) {
                                     if (stats.scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     else LinearProgressIndicator(progress = { stats.matching.matched.toFloat() / stats.matching.songs.coerceAtLeast(1) },
