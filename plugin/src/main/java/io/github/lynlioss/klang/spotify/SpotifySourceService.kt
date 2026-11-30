@@ -73,7 +73,9 @@ class SpotifySourceService : Service() {
                     ImportEngine.stop(key); send(reply, 12, token, "The service took too long. Retry this song or refresh the page.")
                 } catch (e: CancellationException) { ImportEngine.stop(key); throw e }
                 catch (e: LinkageError) { send(reply, 12, token, "The audio engine couldn't start. Update the Spotify plugin.") }
-                catch (e: Exception) { send(reply, 12, token, userError(e)) }
+                catch (e: Exception) {
+                    send(reply, 12, token, userError(e), retryable = e !is app.lynli.klang.importing.PlaybackAccessException)
+                }
                 finally { output?.close(); jobs.remove(key); runCatching { reply.binder.unlinkToDeath(death, 0) } }
             }
             jobs[key] = Task(job, speculative, reply, token); job.start()
@@ -82,8 +84,8 @@ class SpotifySourceService : Service() {
     override fun onCreate() { super.onCreate(); catalog = SpotifyCatalog(this); sources = RecordingSources.get(this); BackgroundLibrary.schedule(this) }
     override fun onBind(intent: Intent?): IBinder = messenger.binder
     override fun onDestroy() { jobs.keys.forEach(ImportEngine::stop); scope.cancel(); super.onDestroy() }
-    private fun send(reply: Messenger, code: Int, token: String, json: String) {
-        runCatching { reply.send(Message.obtain(null, code).apply { data = Bundle().apply { putString("token", token); putString("json", json) } }) }
+    private fun send(reply: Messenger, code: Int, token: String, json: String, retryable: Boolean = true) {
+        runCatching { reply.send(Message.obtain(null, code).apply { data = Bundle().apply { putString("token", token); putString("json", json); if (!retryable) putBoolean("retryable", false) } }) }
     }
     private suspend fun result(reply: Messenger, token: String, result: JSONObject) {
         val bytes = result.toString().toByteArray(Charsets.UTF_8)
