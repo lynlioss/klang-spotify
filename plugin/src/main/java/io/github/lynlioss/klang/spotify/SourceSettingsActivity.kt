@@ -29,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -68,6 +69,8 @@ class SourceSettingsActivity : ComponentActivity() {
         var youtubeSession by remember { mutableStateOf(false) }
         var qobuzReady by remember { mutableStateOf(false) }
         var login by remember { mutableStateOf(false) }
+        var accountExpanded by remember { mutableStateOf(false) }
+        var playbackExpanded by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var source by remember { mutableStateOf(playbackPreference(prefs.getString("source", null), false)) }
@@ -151,12 +154,23 @@ class SourceSettingsActivity : ComponentActivity() {
             return
         }
         Scaffold(topBar = {
-            TopAppBar(title = { Text("Spotify Sync", style = MaterialTheme.typography.titleLargeEmphasized) },
+            TopAppBar(title = { Text("Sync", style = MaterialTheme.typography.titleLargeEmphasized) },
                 navigationIcon = { IconButton({ finish() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Klang") } })
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("Services", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SyncProviders.all.forEachIndexed { index, provider ->
+                            ProviderRow(provider, index, SyncProviders.all.size,
+                                if (provider.id == "spotify") profile else null,
+                                accountExpanded && provider.id == "spotify", !busy) {
+                                accountExpanded = !accountExpanded
+                            }
+                        }
+                    }
+                    AnimatedVisibility(accountExpanded) {
                     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -191,9 +205,24 @@ class SourceSettingsActivity : ComponentActivity() {
                             }
                         }
                     }
-                    Text("Playback", style = MaterialTheme.typography.titleMediumEmphasized)
+                    }
+                    Surface(onClick = { playbackExpanded = !playbackExpanded }, shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Headphones, null, Modifier.size(24.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                                Text("Playback", style = MaterialTheme.typography.titleMediumEmphasized)
+                                Text(if (source == "youtube") "YouTube" else "Qobuz", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(if (playbackExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                if (playbackExpanded) "Hide playback settings" else "Show playback settings")
+                        }
+                    }
+                    AnimatedVisibility(playbackExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        PlaybackChoice("YouTube Music", if (youtubeSession) "Saved YouTube session" else "Public recordings", Icons.Rounded.PlayCircle,
+                        PlaybackChoice("YouTube", if (youtubeSession) "Saved YouTube session" else "Public recordings", Icons.Rounded.PlayCircle,
                             source == "youtube", !busy, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)) {
                             source = "youtube"; prefs.edit().putString("source", source).apply()
                         }
@@ -206,7 +235,7 @@ class SourceSettingsActivity : ComponentActivity() {
                     if (source != "qobuz") Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("YouTube session", style = MaterialTheme.typography.titleMedium)
                         Text(if (youtubeSession) "Saved on this device" else
-                            "If YouTube asks you to sign in, import a cookies.txt file exported from your signed-in YouTube browser session.",
+                            "Import cookies.txt from your signed-in YouTube browser.",
                             style = MaterialTheme.typography.bodyMedium)
                         Row {
                             TextButton({ chooseSession.launch(arrayOf("text/*", "application/octet-stream")) }, enabled = !busy) {
@@ -227,7 +256,7 @@ class SourceSettingsActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("YouTube Music fallback", style = MaterialTheme.typography.titleMediumEmphasized)
+                                Text("YouTube fallback", style = MaterialTheme.typography.titleMediumEmphasized)
                             }
                             Switch(source == "auto", { source = if (it) "auto" else "qobuz"; prefs.edit().putString("source", source).apply() })
                         }
@@ -290,6 +319,8 @@ class SourceSettingsActivity : ComponentActivity() {
                             }
                         }
                     }
+                    }
+                    }
                     Text("Playback cache", style = MaterialTheme.typography.titleMediumEmphasized)
                     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -334,6 +365,30 @@ class SourceSettingsActivity : ComponentActivity() {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     Spacer(Modifier.height(8.dp))
             }
+            }
+        }
+    }
+
+    @Composable private fun ProviderRow(provider: SyncProvider, index: Int, count: Int,
+        profile: String?, expanded: Boolean, enabled: Boolean, open: () -> Unit) {
+        val available = provider.available
+        Surface(onClick = open, enabled = available && enabled,
+            shape = RoundedCornerShape(topStart = if (index == 0) 24.dp else 4.dp,
+                topEnd = if (index == 0) 24.dp else 4.dp,
+                bottomStart = if (index == count - 1) 24.dp else 4.dp,
+                bottomEnd = if (index == count - 1) 24.dp else 4.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (available) 1f else .38f)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Icon(painterResource(provider.logo), null, Modifier.size(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(provider.title, style = MaterialTheme.typography.titleMediumEmphasized)
+                    if (profile != null) Text(profile, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (available) Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    if (expanded) "Hide ${provider.title} account" else "Show ${provider.title} account")
             }
         }
     }

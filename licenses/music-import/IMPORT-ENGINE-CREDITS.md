@@ -17,7 +17,7 @@ Spotify metadata matching follows the approach used by spotDL
 (https://github.com/spotDL/spotify-downloader). spotDL is not bundled; the plugin
 reads public Spotify metadata and passes matched YouTube recordings to yt-dlp.
 
-Spotify Sync additionally bundles the official yt-dlp 2026.11.23 Python zipapp to
+Sync additionally bundles the official yt-dlp 2026.11.23 Python zipapp to
 replace the Android dependency's older extractor on fresh installs and upgrades.
 It is distributed under the Unlicense; Python and FFmpeg are unchanged.
 

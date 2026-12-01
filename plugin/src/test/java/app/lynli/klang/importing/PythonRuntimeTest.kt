@@ -145,7 +145,7 @@ class PythonRuntimeTest {
 
     @Test fun engineFailurePointsToThePluginWithoutExposingTheCause() {
         val error = ImportEngineException(IOException("private path or token"))
-        assertTrue(importError(error).contains("Update the Spotify Sync plugin"))
+        assertTrue(importError(error).contains("Update the Sync plugin"))
         assertFalse(importError(error).contains("private path"))
     }
 }

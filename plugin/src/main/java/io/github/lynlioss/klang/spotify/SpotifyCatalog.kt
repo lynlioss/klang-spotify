@@ -13,13 +13,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Spotify web catalog plus playlist mutations; the host deals only in generic catalog entities. */
-internal class SpotifyCatalog(private val context: Context) {
+internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
     private val vault get() = AccountVault.get(context)
     private val userId get() = vault.get("spotify_user_id")
     private fun id(value: String, kind: String): String = value.removePrefix("spotify:$kind:").also {
         require(it.matches(Regex("[A-Za-z0-9]{22}"))) { "Invalid $kind ID" }
     }
-    suspend fun call(operation: String, args: JSONObject): JSONObject {
+    override suspend fun call(operation: String, args: JSONObject): JSONObject {
         if (operation == "accounts") return JSONObject().put("spotify", vault.get("sp_dc") != null).put("connected", vault.get("sp_dc") != null)
             .put("qobuz", vault.qobuzConnected()).put("profile", vault.get("spotify_profile"))
             .put("revision", vault.revision("spotify")).put("playbackRevision", buildString {
@@ -249,7 +249,7 @@ internal class SpotifyCatalog(private val context: Context) {
         }
         require(response.status.value in 200..299) { "Spotify couldn't save the change (${response.status.value})" }
     }
-    suspend fun preview(link: String): JSONObject {
+    override suspend fun preview(link: String): JSONObject {
         val parsed = app.lynli.klang.importing.ImportLink.parse(link)
         val uri = "spotify:${parsed.kind}:${parsed.id}"
         val all = mutableListOf<JSONObject>()

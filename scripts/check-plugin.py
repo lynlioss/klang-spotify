@@ -9,7 +9,7 @@ assert manifest == json.loads((root / "plugin/src/main/res/raw/plugin.json").rea
 build = (root / "plugin/build.gradle.kts").read_text()
 assert f'versionName = "{manifest["version"]}"' in build
 assert manifest["apiVersion"] == 1 and manifest["type"] == "musicSource"
-assert manifest["name"] == "Spotify Sync" and manifest["defaultEnabled"] is False
+assert manifest["name"] == "Sync" and manifest["defaultEnabled"] is False
 source = manifest["musicSource"]
 assert source["package"] in build
 assert source["service"].startswith(source["package"] + ".")

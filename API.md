@@ -110,4 +110,10 @@ Klang passes `klang.cacheBridge` (a content URI) and `klang.providerId` to sourc
 
 `offline.download` reuses Music Import's `what = 1` (link preview), `2` (download to a host output descriptor), `3` (cancel), `10` (result), `11` (progress), and `12` (failure). Download input is retained track JSON. Return `extension`, final `song` metadata with the same opaque ID, `audioFormat`, and optional `recording` link. Permitted containers are FLAC, M4A, Opus, Ogg and MP3. Klang owns duplicate checks, scheduling, notifications, cancellation and atomic MediaStore publication; the plugin receives no filesystem paths.
 
-Stable GitHub releases attach `plugin.json`, `plugin.json.sha256`, `plugin.apk` and `plugin.apk.sha256`. The release tag is `v<manifest-version>` and APK package/version must match. Preserve the signing key, plugin ID and repository URL across updates.
+Stable GitHub releases attach `plugin.json`, `plugin.json.sha256`, `sync.apk` and `sync.apk.sha256`. The release tag is `v<manifest-version>` and APK package/version must match. Preserve the signing key and plugin ID across updates. Klang canonicalizes the legacy lynlioss/klang-spotify repository to lynlioss/klang-sync.
+
+## Catalog providers
+
+`SyncProviders` registers catalog identities, logos and optional `SyncCatalog` factories. Only Spotify has a factory; unavailable services cannot be opened through the registry. Catalog adapters implement `call` and `preview`, returning API 1 entities for the shared `RecordingSources` playback/download engine.
+
+A future adapter must define provider-qualified entity IDs, independent vault/account revisions, link routing, codec conversion and background library/matching scopes before enabling its row. The existing Spotify IDs, vault keys and database scopes remain stable. Placeholder providers advertise no capabilities, URLs or accounts and do not route requests to Spotify.

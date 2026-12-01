@@ -15,7 +15,7 @@ class SpotifySourceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private class Task(val job: Job, val speculative: Boolean, val reply: Messenger, val token: String)
     private val jobs = ConcurrentHashMap<String, Task>()
-    private lateinit var catalog: SpotifyCatalog
+    private lateinit var catalog: SyncCatalog
     private lateinit var sources: RecordingSources
     private val messenger = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(message: Message) {
@@ -84,7 +84,7 @@ class SpotifySourceService : Service() {
                     send(reply, 12, token, if (playing) "The music source took too long to return audio. Tap Play to retry."
                         else "The service took too long. Retry this song or refresh the page.", retryable = !playing)
                 } catch (e: CancellationException) { ImportEngine.stop(key); throw e }
-                catch (e: LinkageError) { send(reply, 12, token, "The audio engine couldn't start. Update the Spotify plugin.") }
+                catch (e: LinkageError) { send(reply, 12, token, "The audio engine couldn't start. Update Sync.") }
                 catch (e: Exception) {
                     send(reply, 12, token, userError(e), retryable = e !is app.lynli.klang.importing.PlaybackAccessException && e !is PlaybackExtractorTimeout)
                 }
@@ -93,7 +93,7 @@ class SpotifySourceService : Service() {
             jobs[key] = Task(job, speculative, reply, token); job.start()
         }
     })
-    override fun onCreate() { super.onCreate(); catalog = SpotifyCatalog(this); sources = RecordingSources.get(this); BackgroundLibrary.schedule(this) }
+    override fun onCreate() { super.onCreate(); catalog = SyncProviders.catalog(this); sources = RecordingSources.get(this); BackgroundLibrary.schedule(this) }
     override fun onBind(intent: Intent?): IBinder = messenger.binder
     override fun onDestroy() { jobs.keys.forEach(ImportEngine::stop); scope.cancel(); super.onDestroy() }
     private fun send(reply: Messenger, code: Int, token: String, json: String, retryable: Boolean = true) {

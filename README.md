@@ -1,8 +1,12 @@
-# Spotify Sync for Klang
+# Sync for Klang
 
 An independently updated Android plugin for [Klang](https://github.com/lynlioss/klang). Spotify supplies your account, catalog and playlists; matching recordings stream from YouTube Music or your connected Qobuz account. The plugin handles service APIs, account storage, recording matching and audio downloads. Klang supplies playback, its Material 3 Expressive interface and a reusable Plugin API 1 music source host.
 
+The installed package, plugin ID and signing alias retain their Spotify-era identities so updates preserve accounts and host library references. The product and release APK are named Sync.
+
 The implementation reuses [YumaPlayer's Spotify core](https://github.com/MuwMx/YumaPlayer) and Klang Music Import's recording and download engine. It does not contain Spotify's APK code, decrypt Spotify audio or act as an official Spotify client.
+
+Spotify is available now. YouTube Music, SoundCloud, Apple Music and Tidal are disabled placeholders for future catalog integrations. YouTube recording playback remains available independently of those catalog integrations.
 
 ## Features
 
@@ -20,24 +24,25 @@ Spotify Premium is not required by this plugin for YouTube playback. Qobuz playb
 
 Use a Klang build containing the API 1 music source extension. Both APKs target Android 16 and newer; the phone release packages ARM64. Emulator builds can select `-PruntimeAbi=x86_64`.
 
-1. Open Klang → Settings → Plugins → Recommended plugins → **Spotify Sync** → Install.
-2. Finish the Android APK installer, return to Klang and enable the plugin.
-3. Open the plugin's detail page → **Accounts & playback settings** → **Connect Spotify**.
-4. Your Spotify music appears in Klang’s Home, Search and Library pages. YouTube Music is the default; connect Qobuz in account settings to use lossless recordings, with optional YouTube fallback.
+1. Open Klang → Settings → Plugins → Recommended plugins → **Sync** → Open GitHub.
+2. Download **sync.apk** from the release page in your browser and install it.
+3. Return to Klang and enable Sync.
+4. Open the plugin's detail page → **Accounts & playback settings** → **Spotify** → **Connect Spotify**.
+5. Your Spotify music appears in Klang’s Home, Search and Library pages. YouTube Music is the default; connect Qobuz in account settings to use lossless recordings, with optional YouTube fallback.
 
-If YouTube requests sign-in, open **Accounts & playback settings → YouTube session → Import YouTube session**. Select a Netscape-format cookies.txt exported from your own signed-in YouTube browser session. The plugin keeps only YouTube cookies in its encrypted account store. You can update or disconnect the session there. [yt-dlp cookie export instructions](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)
+If YouTube requests sign-in, open **Accounts & playback settings → Playback → YouTube session → Import YouTube session**. Select a Netscape-format cookies.txt exported from your own signed-in YouTube browser session. The plugin keeps only YouTube cookies in its encrypted account store. You can update or disconnect the session there. [yt-dlp cookie export instructions](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)
 
 For Qobuz, enter your email/password and your app ID with its matching secret. Passwords are used to obtain a session token and are not saved. The app pair and token are encrypted; no shared account/token pool is included. Spotify browser cookies and local browser storage are cleared when the login screen closes; only the verified session is retained in the encrypted vault.
 
-Account settings follow Klang’s Material 3 Expressive layout, with Spotify connection first and optional Qobuz settings in an expandable card. Spotify login uses a full-screen browser inside the plugin, including sign-in popups. The header follows Klang's theme, page loading shows progress, and connection failures offer Retry. After signing in, the plugin captures the Spotify session automatically; **Finish login** checks it again if needed.
+Account settings follow Klang’s Material 3 Expressive layout, with grouped service rows and expandable account and playback controls. Spotify login uses a full-screen browser inside the plugin, including sign-in popups. The header follows Klang's theme, page loading shows progress, and connection failures offer Retry. After signing in, the plugin captures the Spotify session automatically; **Finish login** checks it again if needed.
 
 Tap a song's download button to keep the matched recording on device. Downloads use the source's existing codec and apply Spotify catalog tags and artwork. Available offline songs play from Klang's MediaStore file, including after restarting Klang. The Spotify link remains available from the song menu.
 
-The stable [GitHub release](https://github.com/lynlioss/klang-spotify/releases/latest) supplies `plugin.apk`, `plugin.json` and their SHA-256 files. Android verifies signing continuity when updating. CI artifacts are validation builds; install the signed release for normal use.
+The stable [GitHub release](https://github.com/lynlioss/klang-sync/releases/latest) supplies `sync.apk`, `plugin.json` and their SHA-256 files. Android verifies signing continuity when updating. CI artifacts are validation builds; install the signed release for normal use.
 
 ## Build and release
 
-Builds, tests and lint run in [GitHub CI](https://github.com/lynlioss/klang-spotify/actions/workflows/checks.yml) on commits to `main`. CI uses Java 21 for Android 16 database regression tests; release builds and bytecode target Java 17. Android platform 37.2 and build tools 37.0.0 are required. The core is a separate JVM module.
+Builds, tests and lint run in [GitHub CI](https://github.com/lynlioss/klang-sync/actions/workflows/checks.yml) on commits to `main`. CI uses Java 21 for Android 16 database regression tests; release builds and bytecode target Java 17. Android platform 37.2 and build tools 37.0.0 are required. The core is a separate JVM module.
 
 ```bash
 python3 scripts/check-plugin.py

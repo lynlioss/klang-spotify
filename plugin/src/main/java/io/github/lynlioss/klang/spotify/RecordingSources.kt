@@ -122,8 +122,8 @@ internal class RecordingSources private constructor(private val context: Context
                 val detail = error.diagnostic
                 val message = when {
                     detail.contains("sign in", true) || detail.contains("login", true) -> throw PlaybackAccessException(
-                        if (YouTubeSession.connected(context)) "YouTube refused the saved session. Update it in Spotify Sync settings."
-                        else "YouTube requires sign-in on this connection. Add your YouTube session in Spotify Sync settings.",
+                        if (YouTubeSession.connected(context)) "YouTube refused the saved session. Update it in Sync settings."
+                        else "YouTube requires sign-in on this connection. Add your YouTube session in Sync settings.",
                         "login_required")
                     detail.contains("429") -> throw PlaybackAccessException(
                         "YouTube is limiting playback requests. Try again in a few minutes.", "rate_limited")

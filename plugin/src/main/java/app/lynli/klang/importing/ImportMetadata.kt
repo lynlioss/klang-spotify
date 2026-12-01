@@ -28,7 +28,7 @@ internal fun tagInfo(info: JSONObject, song: ImportSong) {
 }
 
 internal class ImportEngineException(cause: Throwable) : Exception(
-    "Spotify Sync's playback engine couldn't start. Update the Spotify Sync plugin and try again.", cause,
+    "Sync's playback engine couldn't start. Update the Sync plugin and try again.", cause,
 )
 
 internal fun importError(error: Exception): String {
