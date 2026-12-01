@@ -44,6 +44,8 @@ internal suspend fun findRecording(
                 throw cancelled
             } catch (cancelled: com.yausername.youtubedl_android.YoutubeDL.CanceledException) {
                 throw cancelled
+            } catch (error: PlaybackExtractorTimeout) {
+                throw error
             } catch (error: PlaybackAccessException) {
                 throw error
             } catch (error: ImportEngineException) {

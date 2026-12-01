@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.*
 import app.lynli.klang.importing.ImportEngine
 import app.lynli.klang.importing.ImportEngineException
+import app.lynli.klang.importing.PlaybackExtractorTimeout
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -78,11 +79,14 @@ class SpotifySourceService : Service() {
                     }
                     result(reply, token, result)
                 } catch (e: TimeoutCancellationException) {
-                    ImportEngine.stop(key); send(reply, 12, token, "The service took too long. Retry this song or refresh the page.")
+                    ImportEngine.stop(key)
+                    val playing = operation == "stream.resolve"
+                    send(reply, 12, token, if (playing) "The music source took too long to return audio. Tap Play to retry."
+                        else "The service took too long. Retry this song or refresh the page.", retryable = !playing)
                 } catch (e: CancellationException) { ImportEngine.stop(key); throw e }
                 catch (e: LinkageError) { send(reply, 12, token, "The audio engine couldn't start. Update the Spotify plugin.") }
                 catch (e: Exception) {
-                    send(reply, 12, token, userError(e), retryable = e !is app.lynli.klang.importing.PlaybackAccessException)
+                    send(reply, 12, token, userError(e), retryable = e !is app.lynli.klang.importing.PlaybackAccessException && e !is PlaybackExtractorTimeout)
                 }
                 finally { output?.close(); jobs.remove(key); runCatching { reply.binder.unlinkToDeath(death, 0) } }
             }
@@ -107,7 +111,7 @@ class SpotifySourceService : Service() {
         } finally { pipe.forEach { runCatching { it.close() } } }
     }
     private fun userError(e: Exception): String = when (e) {
-        is ImportEngineException -> e.message.orEmpty()
+        is ImportEngineException, is PlaybackExtractorTimeout -> e.message.orEmpty()
         is app.lynli.klang.importing.PlaybackAccessException, is YouTubePlaybackException, is DirectAudioException -> e.message.orEmpty()
         is moe.rukamori.archivetune.spotify.Spotify.SpotifyException -> when (e.statusCode) {
             401 -> "Spotify login expired. Log in again in the plugin's settings."

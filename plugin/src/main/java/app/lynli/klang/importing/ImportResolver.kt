@@ -3,6 +3,9 @@ package app.lynli.klang.importing
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -88,22 +91,39 @@ internal object ImportEngine {
         addOption("--extractor-retries", 2)
     }
 
-    fun info(url: String, processId: String, flat: Boolean = false, playback: Boolean = false, cookies: java.io.File? = null): JSONObject {
-        val request = request(url).apply {
-            cookies?.let { addOption("--cookies", it.absolutePath) }
-            if (playback) {
-                addOption("--socket-timeout", 8)
-                addOption("--retries", 1)
-                addOption("--extractor-retries", 0)
-                if (!flat) addOption("-f", "bestaudio[protocol=https]")
-            }
-            addOption("--dump-single-json")
-            addOption("--skip-download")
-            if (flat) addOption("--flat-playlist")
-            else addOption("--no-playlist")
+    private fun infoRequest(url: String, flat: Boolean, playback: Boolean, cookies: File?) = request(url).apply {
+        cookies?.let { addOption("--cookies", it.absolutePath) }
+        if (playback) {
+            addOption("--socket-timeout", 8)
+            addOption("--retries", 1)
+            addOption("--extractor-retries", 0)
+            if (!flat) addOption("-f", "bestaudio[protocol=https]")
         }
-        return JSONObject(YoutubeDL.execute(request, processId, null).out)
+        addOption("--dump-single-json")
+        addOption("--skip-download")
+        if (flat) addOption("--flat-playlist")
+        else addOption("--no-playlist")
     }
+
+    fun info(url: String, processId: String, flat: Boolean = false, cookies: File? = null): JSONObject =
+        JSONObject(YoutubeDL.execute(infoRequest(url, flat, playback = false, cookies), processId, null).out)
+
+    fun playbackInfo(context: Context, url: String, flat: Boolean, cookies: File?): JSONObject {
+        val base = File(context.noBackupFilesDir, "youtubedl-android")
+        val python = File(base, "packages/python")
+        val native = File(context.applicationInfo.nativeLibraryDir)
+        val args = infoRequest(url, flat, playback = true, cookies).apply {
+            addOption("--no-cache-dir")
+            addOption("--js-runtimes", "quickjs:${File(native, "libqjs.so").absolutePath}")
+        }.buildCommand()
+        val info = runPlaybackProcess(context.cacheDir, command = { pid ->
+            listOf(File(native, "libpython.so").absolutePath, "-c", PLAYBACK_PYTHON_BOOTSTRAP,
+                pid.absolutePath, File(base, "yt-dlp/yt-dlp").absolutePath) + args
+        }, environment = pythonRuntimeEnvironment(python, native, context.cacheDir), timeoutMs = 22_000,
+            killGroup = { pid -> Os.kill(-pid, OsConstants.SIGKILL) })
+        return JSONObject(info)
+    }
+
 }
 
 internal class ImportResolver(private val context: Context) {

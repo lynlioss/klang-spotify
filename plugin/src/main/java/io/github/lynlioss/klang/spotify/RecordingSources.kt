@@ -71,12 +71,12 @@ internal class RecordingSources private constructor(private val context: Context
             runCatching { matches.saveCandidates(item, account, ranked, generation) }
             ranked
         }, searchVideos = {
-            playbackInfo("ytsearch5:${song.artist} ${song.title} official audio", processId, flat = true, trace = trace)
+            playbackInfo("ytsearch5:${song.artist} ${song.title} official audio", flat = true, trace = trace)
                 .optJSONArray("entries")?.objects().orEmpty()
         }, extract = { url ->
             if (forDownload) runInterruptible {
                 YouTubeSession.withCookies(context) { ImportEngine.info(url, processId, cookies = it) }
-            } else trace.measure("check_recording") { fastExtract(url, processId, trace) }
+            } else trace.measure("check_recording") { fastExtract(url, trace) }
         })
         trace.measure("save_recording") { runCatching { matches.saveVerified(item, account, recording, generation) } }
         val audio = selectOriginalAudio(recording)
@@ -94,9 +94,9 @@ internal class RecordingSources private constructor(private val context: Context
                 .put("artist", recording.optString("artist")).put("album", recording.optString("album")).put("durationMs", (recording.optDouble("duration", 0.0) * 1000).toLong()))
     }
     /** Native HTTPS audio can resolve before a Python process starts. Both paths keep recording checks. */
-    private suspend fun fastExtract(url: String, processId: String, trace: PlaybackTrace?): JSONObject {
+    private suspend fun fastExtract(url: String, trace: PlaybackTrace?): JSONObject {
         suspend fun extracted(): JSONObject {
-            val info = playbackInfo(url, processId, trace = trace)
+            val info = playbackInfo(url, trace = trace)
             return trace.measure("probe_audio") { YouTubeAudio.playable(info) }
         }
         if (YouTubeSession.connected(context)) return extracted()
@@ -110,21 +110,16 @@ internal class RecordingSources private constructor(private val context: Context
             },
         )
     }
-    private suspend fun playbackInfo(url: String, processId: String, flat: Boolean = false, trace: PlaybackTrace? = null): JSONObject {
+    private suspend fun playbackInfo(url: String, flat: Boolean = false, trace: PlaybackTrace? = null): JSONObject {
         // Initialization can be retried after an interrupted install or transient I/O failure.
         trace.measure("start_extractor") { runInterruptible { ImportEngine.initializePlayback(context) } }
         return trace.measure(if (flat) "search_youtube" else "extract_audio") {
             try {
-                withTimeout(22_000) {
-                    runInterruptible {
-                        YouTubeSession.withCookies(context) { ImportEngine.info(url, processId, flat, playback = true, cookies = it) }
-                    }
+                runInterruptible {
+                    YouTubeSession.withCookies(context) { ImportEngine.playbackInfo(context, url, flat, it) }
                 }
-            } catch (_: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw java.io.InterruptedIOException("The recording request timed out.")
-            } catch (error: com.yausername.youtubedl_android.YoutubeDLException) {
-                val detail = error.message.orEmpty()
+            } catch (error: PlaybackExtractorFailed) {
+                val detail = error.diagnostic
                 val message = when {
                     detail.contains("sign in", true) || detail.contains("login", true) -> throw PlaybackAccessException(
                         if (YouTubeSession.connected(context)) "YouTube refused the saved session. Update it in Spotify Sync settings."
@@ -136,7 +131,7 @@ internal class RecordingSources private constructor(private val context: Context
                     else -> "YouTube did not return a playable audio stream for this recording."
                 }
                 throw YouTubePlaybackException(message)
-            } finally { ImportEngine.stop(processId) }
+            }
         }
     }
 
