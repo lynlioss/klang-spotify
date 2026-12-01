@@ -13,6 +13,7 @@ class PodcastRecordingsTest {
         assertNotNull(podcastMatchScore(episode, candidate()))
         assertNull(podcastMatchScore(episode, candidate(duration = 300.0)))
         assertNull(podcastMatchScore(episode, candidate(title = "Science Hour: The ocean with Sam 41")))
+        assertNull(podcastMatchScore(episode.put("title", "The ocean with Sam 4"), candidate(title = "Science Hour: The ocean with Sam 5")))
         assertNull(podcastMatchScore(episode, candidate().put("channel", "Other show").put("title", "The ocean with Sam 42")))
     }
     @Test fun videoSelectionRequiresBothTracksAndAProgressivePublicVideoUrl() {

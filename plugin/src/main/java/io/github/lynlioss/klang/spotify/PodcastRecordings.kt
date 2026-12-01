@@ -36,7 +36,11 @@ internal class PodcastRecordings(private val context: Context) {
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { continue }
             if (podcastMatchScore(item, info) == null) continue
-            val format = selectPodcastVideo(info) ?: continue
+            val format = selectPodcastVideo(info) ?: runCatching {
+                val audio = selectOriginalAudio(info)
+                info.getJSONArray("formats").objects().first { it.optString("format_id") == audio.id }
+            }.getOrNull() ?: continue
+            val video = format.optString("vcodec") !in setOf("", "none")
             val url = format.getString("url")
             val headers = JSONObject()
             for (source in listOfNotNull(info.optJSONObject("http_headers"), format.optJSONObject("http_headers"))) {
@@ -45,8 +49,8 @@ internal class PodcastRecordings(private val context: Context) {
             }
             val expires = URI(url).rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("expire=") }
                 ?.substringAfter('=')?.toLongOrNull()?.times(1000) ?: System.currentTimeMillis() + 5 * 60_000
-            val stream = JSONObject().put("url", url).put("headers", headers).put("mimeType", "video/mp4")
-                .put("format", "${format.optInt("height")}p video").put("source", "youtube").put("expiresAt", expires)
+            val stream = JSONObject().put("url", url).put("headers", headers).put("video", video)
+                .put("format", if (video) "${format.optInt("height")}p video" else "Podcast audio").put("source", "youtube").put("expiresAt", expires)
                 .put("cacheKey", recordingCacheKey(id, format)).put("info", info).put("videoFormat", format.getString("format_id"))
                 .put("recordingMetadata", JSONObject().put("id", id).put("title", info.optString("title"))
                     .put("artist", info.optString("channel")).put("durationMs", (info.optDouble("duration") * 1000).toLong()))
@@ -74,10 +78,10 @@ internal class PodcastRecordings(private val context: Context) {
                 }
             }
             currentCoroutineContext().ensureActive()
-            val file = directory.listFiles()?.firstOrNull { it.name.startsWith("episode.") && it.extension == "mp4" && it.length() > 0 }
+            val file = directory.listFiles()?.firstOrNull { it.name.startsWith("episode.") && it.extension in setOf("mp4", "m4a", "webm", "opus", "ogg") && it.length() > 0 }
                 ?: error("The episode download didn't produce a video file.")
             ParcelFileDescriptor.AutoCloseOutputStream(output).use { destination -> file.inputStream().use { it.copyTo(destination) } }
-            return JSONObject().put("extension", "mp4").put("song", CatalogCodec.importJson(item))
+            return JSONObject().put("extension", file.extension).put("song", CatalogCodec.importJson(JSONObject(item.toString()).put("video", stream.optBoolean("video"))))
                 .put("recording", "https://www.youtube.com/watch?v=${info.getString("id")}")
         } finally { directory.deleteRecursively() }
     }
@@ -95,7 +99,7 @@ internal fun podcastMatchScore(episode: JSONObject, candidate: JSONObject): Doub
     val target = episode.optLong("durationMs") / 1000.0
     val duration = candidate.optDouble("duration", 0.0)
     if (target <= 0 || duration <= 0 || abs(target - duration) > maxOf(60.0, minOf(180.0, target * .05))) return null
-    fun tokens(value: String) = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").split(' ').filter { it.length > 1 }.toSet()
+    fun tokens(value: String) = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").split(' ').filter { it.length > 1 || it.isNotEmpty() && it.all(Char::isDigit) }.toSet()
     val title = tokens(episode.optString("title"))
     if (title.isEmpty()) return null
     val text = tokens(candidate.optString("title"))
