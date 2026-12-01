@@ -16,8 +16,8 @@ android {
         minSdk = 36
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 14
-        versionName = "1.3.0"
+        versionCode = 15
+        versionName = "1.4.0"
         ndk { abiFilters += runtimeAbi }
     }
     signingConfigs { create("release") {

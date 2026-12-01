@@ -91,13 +91,13 @@ internal object ImportEngine {
         addOption("--extractor-retries", 2)
     }
 
-    private fun infoRequest(url: String, flat: Boolean, playback: Boolean, cookies: File?) = request(url).apply {
+    private fun infoRequest(url: String, flat: Boolean, playback: Boolean, cookies: File?, video: Boolean = false) = request(url).apply {
         cookies?.let { addOption("--cookies", it.absolutePath) }
         if (playback) {
             addOption("--socket-timeout", 8)
             addOption("--retries", 1)
             addOption("--extractor-retries", 0)
-            if (!flat) addOption("-f", "bestaudio[protocol=https]")
+            if (!flat) addOption("-f", if (video) "best[protocol=https][height<=720]/bestaudio[protocol=https]" else "bestaudio[protocol=https]")
         }
         addOption("--dump-single-json")
         addOption("--skip-download")
@@ -108,11 +108,11 @@ internal object ImportEngine {
     fun info(url: String, processId: String, flat: Boolean = false, cookies: File? = null): JSONObject =
         JSONObject(YoutubeDL.execute(infoRequest(url, flat, playback = false, cookies), processId, null).out)
 
-    fun playbackInfo(context: Context, url: String, flat: Boolean, cookies: File?): JSONObject {
+    fun playbackInfo(context: Context, url: String, flat: Boolean, cookies: File?, video: Boolean = false): JSONObject {
         val base = File(context.noBackupFilesDir, "youtubedl-android")
         val python = File(base, "packages/python")
         val native = File(context.applicationInfo.nativeLibraryDir)
-        val args = infoRequest(url, flat, playback = true, cookies).apply {
+        val args = infoRequest(url, flat, playback = true, cookies, video).apply {
             addOption("--no-cache-dir")
             addOption("--js-runtimes", "quickjs:${File(native, "libqjs.so").absolutePath}")
         }.buildCommand()

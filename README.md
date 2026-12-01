@@ -70,3 +70,8 @@ The original Spotify Android research is preserved under [docs](docs/README.md).
 ## License
 
 GPL-3.0. Upstream headers and dependency attribution are retained in [licenses](licenses/UPSTREAM.md). Source archives accompany published plugin releases.
+
+
+## Podcasts
+
+Sync 1.4 supports Klang’s separate Podcasts experience. Find Spotify shows and episodes in Search → Podcasts, browse all episodes and download an episode or a full show. Podcast playback uses full YouTube recordings with progressive video and audio, with title, show and duration checks to reject clips and other episodes. Video availability depends on a matching accessible YouTube upload. Qobuz remains a music source.

@@ -11,12 +11,14 @@ import java.net.URI
 import java.util.UUID
 
 internal class RecordingSources private constructor(private val context: Context) {
+    private val podcasts = PodcastRecordings(context)
     private val streams = LinkedHashMap<String, JSONObject>(16, .75f, true)
     private val matches = RecordingDatabase.get(context)
     private val locks = RecordingLocks()
     private val prefs get() = context.getSharedPreferences("source_preferences", Context.MODE_PRIVATE)
     suspend fun resolve(item: JSONObject, processId: String, refresh: Boolean = false, playback: Boolean = true, forDownload: Boolean = false,
         trace: PlaybackTrace? = null): JSONObject {
+        if (item.optString("kind") == "episode") return podcasts.resolve(item, processId, refresh)
         if (playback) BackgroundMatches.playbackStarted()
         try {
             require(item.optBoolean("available", true) && !item.optBoolean("local")) { "This Spotify item isn't available for matching." }
@@ -138,6 +140,7 @@ internal class RecordingSources private constructor(private val context: Context
     fun clearCache() { synchronized(streams) { streams.clear() } }
     suspend fun download(item: JSONObject, output: ParcelFileDescriptor, processId: String,
         progress: (JSONObject) -> Unit): JSONObject {
+        if (item.optString("kind") == "episode") return podcasts.download(item, output, processId, progress)
         val directory = File(context.cacheDir, "source-downloads/${UUID.randomUUID()}").apply { mkdirs() }
         try {
             progress(JSONObject().put("phase", "matching"))

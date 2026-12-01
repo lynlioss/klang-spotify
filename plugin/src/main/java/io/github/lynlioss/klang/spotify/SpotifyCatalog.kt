@@ -14,6 +14,7 @@ import org.json.JSONObject
 
 /** Spotify web catalog plus playlist mutations; the host deals only in generic catalog entities. */
 internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
+    private val podcasts = PodcastCatalog()
     private val vault get() = AccountVault.get(context)
     private val userId get() = vault.get("spotify_user_id")
     private fun id(value: String, kind: String): String = value.removePrefix("spotify:$kind:").also {
@@ -46,6 +47,13 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
             }
             val offset = args.optInt("offset").coerceAtLeast(0)
             val limit = args.optInt("limit", 50).coerceIn(1, 100)
+            val podcastRequest = when {
+                operation == "search" && args.optString("kind") == "podcast" -> podcasts.search(args.getString("query"), offset, limit)
+                operation == "library" && args.optString("kind") in setOf("show", "episode") -> podcasts.library(args.getString("kind"), offset, limit)
+                operation == "lookup" && (args.optString("id").startsWith("spotify:show:") || args.optString("id").startsWith("spotify:episode:")) -> podcasts.lookup(args.getString("id"), offset, limit)
+                else -> null
+            }
+            if (podcastRequest != null) return@use podcastRequest.put("accountRevision", vault.revision("spotify"))
             when (operation) {
                 "home" -> {
                     val home = Spotify.home().getOrThrow()
@@ -108,7 +116,7 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
                 "lookup" -> lookup(args.getString("id"), offset, limit)
                 "library.save", "library.remove" -> {
                     val uris = args.getJSONArray("ids").strings()
-                    require(uris.size in 1..100 && uris.all { it.matches(Regex("spotify:(track|album|artist|playlist):[A-Za-z0-9]{22}")) })
+                    require(uris.size in 1..100 && uris.all { it.matches(Regex("spotify:(track|album|artist|playlist|show|episode):[A-Za-z0-9]{22}")) })
                     if (operation.endsWith("save")) Spotify.addToLibrary(uris).getOrThrow() else Spotify.removeFromLibrary(uris).getOrThrow()
                     JSONObject().put("ok", true)
                 }
@@ -259,7 +267,7 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
             val page = call("lookup", JSONObject().put("id", uri).put("offset", offset).put("limit", 100))
             if (first == null) first = page
             val items = page.getJSONArray("items").objects()
-            all += items.filter { it.optString("kind") == "track" && it.optBoolean("available", true) }
+            all += items.filter { it.optString("kind") in setOf("track", "episode") && it.optBoolean("available", true) }
             require(all.size <= 10_000) { "Download collections of up to 10,000 songs." }
             if (page.isNull("nextOffset")) break
             val next = page.getInt("nextOffset")

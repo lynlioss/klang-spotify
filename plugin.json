@@ -2,12 +2,12 @@
   "apiVersion": 1,
   "id": "spotify",
   "name": "Sync",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "type": "musicSource",
   "author": "lynlioss",
   "repository": "https://github.com/lynlioss/klang-sync",
   "summary": "Your music library in Klang.",
-  "description": "Search Spotify songs, albums, artists and playlists, manage your library and playlists, and listen in Klang. Matches recordings on YouTube Music or your Qobuz account. Download matched recordings for offline listening. Install and update this plugin separately from Klang.",
+  "description": "Search Spotify songs, albums, artists and playlists, manage your library and playlists, and listen in Klang. Matches recordings on YouTube Music or your Qobuz account. Download matched recordings for offline listening. Install and update this plugin separately from Klang. Browse Spotify shows and episodes in Klang’s separate Podcasts experience, stream matching full episodes with YouTube video, and download episodes or entire shows.",
   "privacy": "Spotify login and optional YouTube session cookies are stored encrypted in the plugin using AES-256-GCM and Android Keystore. Library requests go to Spotify; recording searches go to YouTube Music or Qobuz. Klang receives metadata, temporary stream locations and downloaded audio. Credentials stay in the plugin.",
   "features": [
     "Spotify search and library",
@@ -15,7 +15,9 @@
     "Create, edit and reorder playlists",
     "Likes and playlist sharing",
     "YouTube Music and Qobuz streaming",
-    "Offline downloads"
+    "Offline downloads",
+    "Spotify podcasts and episode search",
+    "YouTube video podcasts and episode downloads"
   ],
   "buttons": [
     {
@@ -47,7 +49,8 @@
       "stream.resolve",
       "stream.prepare",
       "offline.download",
-      "accounts"
+      "accounts",
+      "catalog.podcasts"
     ],
     "hosts": [
       "open.spotify.com"

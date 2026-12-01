@@ -13,7 +13,7 @@ internal data class ImportLink(val url: String, val source: ImportSource, val pl
     companion object {
         fun parse(input: String): ImportLink {
             val raw = input.trim()
-            val spotifyUri = Regex("spotify:(track|playlist|album):([A-Za-z0-9]{22})").matchEntire(raw)
+            val spotifyUri = Regex("spotify:(track|playlist|album|show|episode):([A-Za-z0-9]{22})").matchEntire(raw)
             if (spotifyUri != null) return spotify(spotifyUri.groupValues[1], spotifyUri.groupValues[2])
             val uri = runCatching { URI(raw) }.getOrNull()
                 ?: throw IllegalArgumentException("Paste a Spotify or YouTube Music song or playlist link.")
@@ -28,7 +28,7 @@ internal data class ImportLink(val url: String, val source: ImportSource, val pl
             }.toMap()
             if (host == "open.spotify.com") {
                 val parts = path.split('/').filterNot { it.startsWith("intl-") || it == "embed" }
-                require(parts.size == 2 && parts[0] in listOf("track", "playlist", "album") &&
+                require(parts.size == 2 && parts[0] in listOf("track", "playlist", "album", "show", "episode") &&
                     parts[1].matches(Regex("[A-Za-z0-9]{22}"))) { "Use a Spotify song, album, EP or playlist link." }
                 return spotify(parts[0], parts[1])
             }
@@ -52,7 +52,7 @@ internal data class ImportLink(val url: String, val source: ImportSource, val pl
             return ImportLink("https://music.youtube.com/playlist?list=$list", ImportSource.YOUTUBE, true, list)
         }
         private fun spotify(type: String, id: String) =
-            ImportLink("https://open.spotify.com/$type/$id", ImportSource.SPOTIFY, type != "track", id, type)
+            ImportLink("https://open.spotify.com/$type/$id", ImportSource.SPOTIFY, type !in setOf("track", "episode"), id, type)
     }
 }
 
