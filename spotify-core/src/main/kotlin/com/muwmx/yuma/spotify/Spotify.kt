@@ -8,6 +8,7 @@ package moe.rukamori.archivetune.spotify
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import moe.rukamori.archivetune.spotify.models.SpotifyAlbum
 import moe.rukamori.archivetune.spotify.models.SpotifyArtist
 import moe.rukamori.archivetune.spotify.models.SpotifyHomeFeed
@@ -60,10 +61,27 @@ object Spotify {
             SpotifyGraphqlClient.hashRefresher = value
         }
 
-    internal suspend fun graphqlPost(
+    private suspend fun graphqlPost(
         operationName: String,
         variables: JsonObject = buildJsonObject {},
     ): JsonObject = SpotifyGraphqlClient.graphqlPost(operationName, variables)
+
+    suspend fun searchPodcastShows(query: String, limit: Int = 20, offset: Int = 0): JsonObject =
+        graphqlPost("searchPodcasts", podcastSearchVariables(query, limit, offset))
+
+    suspend fun searchPodcastEpisodes(query: String, limit: Int = 20, offset: Int = 0): JsonObject =
+        graphqlPost("searchEpisodes", podcastSearchVariables(query, limit, offset))
+
+    private fun podcastSearchVariables(query: String, limit: Int, offset: Int): JsonObject =
+        buildJsonObject {
+            put("searchTerm", query.take(1000))
+            put("offset", offset.coerceAtLeast(0))
+            put("limit", limit.coerceIn(1, 50))
+            put("numberOfTopResults", 20)
+            put("includePreReleases", false)
+            put("includeAlbumPreReleases", false)
+            put("includeEpisodeContentRatingsV2", false)
+        }
 
     internal suspend inline fun <reified T> authenticatedGet(
         endpoint: String,

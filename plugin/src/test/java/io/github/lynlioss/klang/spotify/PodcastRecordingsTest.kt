@@ -34,4 +34,27 @@ class PodcastRecordingsTest {
         assertEquals(9_000_000, episode.getLong("durationMs").toInt())
         assertEquals("Science Hour", episode.getString("album"))
     }
+    @Test fun graphqlPodcastSearchMapsShowsAndLongEpisodes() {
+        val artwork = JSONArray().put(JSONObject().put("url", "https://i.scdn.co/image/show").put("width", 640).put("height", 640))
+        val rawShow = JSONObject().put("__typename", "Podcast").put("uri", "spotify:show:1234567890123456789012")
+            .put("name", "Science Hour").put("publisher", JSONObject().put("name", "Sam"))
+            .put("coverArt", JSONObject().put("sources", artwork))
+        val shows = PodcastCatalog.graphqlShows(JSONObject().put("items", JSONArray().put(JSONObject()
+            .put("__typename", "PodcastResponseWrapper").put("data", rawShow))))
+        assertEquals(1, shows.size)
+        assertEquals("spotify:show:1234567890123456789012", shows.single().getString("id"))
+        assertEquals("Science Hour", shows.single().getString("title"))
+
+        val rawEpisode = JSONObject().put("__typename", "Episode").put("uri", "spotify:episode:abcdefghijklmnopqrstuv")
+            .put("name", "The ocean").put("duration", JSONObject().put("totalMilliseconds", 9_000_000))
+            .put("podcastV2", JSONObject().put("data", rawShow))
+            .put("coverArt", JSONObject().put("sources", artwork))
+        val episodes = PodcastCatalog.graphqlEpisodes(JSONObject().put("items", JSONArray().put(JSONObject()
+            .put("__typename", "EpisodeResponseWrapper").put("data", rawEpisode))))
+        assertEquals(1, episodes.size)
+        assertEquals("spotify:episode:abcdefghijklmnopqrstuv", episodes.single().getString("id"))
+        assertEquals("spotify:show:1234567890123456789012", episodes.single().getString("showId"))
+        assertEquals(9_000_000L, episodes.single().getLong("durationMs"))
+        assertEquals("https://i.scdn.co/image/show", episodes.single().getString("artwork"))
+    }
 }
