@@ -17,7 +17,10 @@ internal class PodcastCatalog {
             header("Authorization", "Bearer ${Spotify.accessToken}")
             query.forEach { (key, value) -> parameter(key, value) }
         }
-        check(response.status.value in 200..299) { "Spotify couldn't load podcasts (${response.status.value}). Refresh your Sync login and retry." }
+        check(response.status.value in 200..299) {
+            if (response.status.value == 429) "Spotify's podcast catalog is temporarily limiting requests. Try again shortly."
+            else "Spotify couldn't load podcasts (${response.status.value}). Refresh your Sync login and retry."
+        }
         return JSONObject(response.bodyAsText())
     }
     suspend fun search(query: String, offset: Int, limit: Int): JSONObject {
@@ -46,14 +49,33 @@ internal class PodcastCatalog {
             val item = episode(get("episodes/${id(uri, "episode")}"))
             return CatalogCodec.page(item.getString("title"), listOf(item), entity = item)
         }
-        val showId = id(uri, "show")
-        val raw = get("shows/$showId")
-        val entity = show(raw)
-        val page = get("shows/$showId/episodes", mapOf("offset" to "$offset", "limit" to "${limit.coerceAtMost(50)}"))
-        return CatalogCodec.page(entity.getString("title"), page.optJSONArray("items").objectsOrEmpty().map { episode(it, raw) },
-            offset, page.optInt("total"), limit.coerceAtMost(50), entity)
+        id(uri, "show")
+        val response = JSONObject(Spotify.podcastEpisodes(uri, limit.coerceAtMost(100), offset).toString())
+        return graphqlShowPage(response, uri, offset, limit.coerceAtMost(100))
     }
     companion object {
+        internal fun graphqlShowPage(response: JSONObject, uri: String, offset: Int, limit: Int): JSONObject {
+            val podcast = response.optJSONObject("data")?.optJSONObject("podcastUnionV2")
+                ?: error("Spotify didn't return this podcast's episodes. Retry the show.")
+            val rawShow = JSONObject().put("id", uri.substringAfterLast(':')).put("name", podcast.optString("name"))
+                .put("publisher", podcast.optJSONObject("publisher")?.optString("name") ?: podcast.optString("publisher"))
+                .put("description", podcast.optString("description"))
+                .put("images", podcast.optJSONObject("coverArt")?.optJSONArray("sources") ?: JSONArray())
+            val entity = show(rawShow)
+            val page = podcast.optJSONObject("episodesV2") ?: JSONObject()
+            val items = page.optJSONArray("items").objectsOrEmpty().mapNotNull { wrapper ->
+                val raw = wrapper.optJSONObject("entity")?.optJSONObject("data")
+                    ?: wrapper.optJSONObject("episode")?.optJSONObject("data")
+                    ?: wrapper.optJSONObject("episode")
+                    ?: wrapper.optJSONObject("data")
+                    ?: wrapper.takeIf { it.optString("__typename") == "Episode" }
+                    ?: return@mapNotNull null
+                episode(rawEpisode(raw), rawShow)
+            }
+            return CatalogCodec.page(entity.getString("title"), items, offset, page.optInt("totalCount"),
+                limit, entity)
+        }
+
         private fun graphqlSection(response: JSONObject, name: String): JSONObject = response
             .optJSONObject("data")?.optJSONObject("searchV2")?.optJSONObject(name) ?: JSONObject()
 
@@ -99,6 +121,25 @@ internal class PodcastCatalog {
                     .put("images", images(data))
                 episode(rawEpisode, rawShow)
             }
+
+        private fun rawEpisode(data: JSONObject): JSONObject = JSONObject()
+            .put("id", data.optString("uri").substringAfterLast(':'))
+            .put("name", data.optString("name"))
+            .put("duration_ms", data.optJSONObject("duration")?.optLong("totalMilliseconds") ?: 0L)
+            .put("description", data.optString("description"))
+            .put("release_date", data.optJSONObject("releaseDate")?.let { date ->
+                val year = date.optInt("year")
+                if (year <= 0) "" else buildString {
+                    append(year.toString().padStart(4, '0'))
+                    val month = date.optInt("month")
+                    val day = date.optInt("day")
+                    if (month > 0) append("-%02d".format(month))
+                    if (day > 0) append("-%02d".format(day))
+                }
+            }.orEmpty())
+            .put("explicit", data.optJSONObject("contentRating")?.optString("label").equals("EXPLICIT", true))
+            .put("is_playable", data.optJSONObject("playability")?.optBoolean("playable", true) ?: true)
+            .put("images", data.optJSONObject("coverArt")?.optJSONArray("sources") ?: JSONArray())
 
         private fun art(raw: JSONObject): String? = raw.optJSONArray("images").objectsOrEmpty().maxByOrNull {
             it.optInt("width") * it.optInt("height")

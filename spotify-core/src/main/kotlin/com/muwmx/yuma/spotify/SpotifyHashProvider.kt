@@ -38,6 +38,7 @@ object SpotifyHashProvider {
             "searchDesktop" to "4801118d4a100f756e833d33984436a3899cff359c532f8fd3aaf174b60b3b49",
             "searchPodcasts" to "0195d9f61b43606d490bca64c3456e3593528cea6cc05c7e822c7c42beed0f4e",
             "searchEpisodes" to "dbc56e15e7c1254f11d499e8647343bbf28a5594e14a8f5c8b1e7eee67a55740",
+            "queryPodcastEpisodes" to "c2f23625b8a2dd5791b06521700d9500461e0489bd065800b208daf0886bdb60",
             "queryArtistOverview" to "5b9e64f43843fa3a9b6a98543600299b0a2cbbbccfdcdcef2402eb9c1017ca4c",
             "getAlbum" to "b9bfabef66ed756e5e13f68a942deb60bd4125ec1f1be8cc42769dc0259b4b10",
             "queryWhatsNewFeed" to "3b53dede3c6054e8b7c962dd280eb6761c5d1c82b06b039f4110d76a62b4966b",

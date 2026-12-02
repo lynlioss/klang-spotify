@@ -72,6 +72,14 @@ object Spotify {
     suspend fun searchPodcastEpisodes(query: String, limit: Int = 20, offset: Int = 0): JsonObject =
         graphqlPost("searchEpisodes", podcastSearchVariables(query, limit, offset))
 
+    suspend fun podcastEpisodes(uri: String, limit: Int = 50, offset: Int = 0): JsonObject =
+        graphqlPost("queryPodcastEpisodes", buildJsonObject {
+            put("uri", uri)
+            put("offset", offset.coerceAtLeast(0))
+            put("limit", limit.coerceIn(1, 100))
+            put("includeEpisodeContentRatingsV2", false)
+        })
+
     private fun podcastSearchVariables(query: String, limit: Int, offset: Int): JsonObject =
         buildJsonObject {
             put("searchTerm", query.take(1000))

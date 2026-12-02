@@ -57,4 +57,33 @@ class PodcastRecordingsTest {
         assertEquals(9_000_000L, episodes.single().getLong("durationMs"))
         assertEquals("https://i.scdn.co/image/show", episodes.single().getString("artwork"))
     }
+
+    @Test fun graphqlShowEpisodesMapsThePodcastUnionPageWithoutTheRateLimitedRestRoute() {
+        val artwork = JSONArray().put(JSONObject().put("url", "https://i.scdn.co/image/show").put("width", 640).put("height", 640))
+        val rawShow = JSONObject().put("name", "Science Hour").put("publisher", JSONObject().put("name", "Sam"))
+            .put("description", "A show about the sea")
+            .put("coverArt", JSONObject().put("sources", artwork))
+        val rawEpisode = JSONObject().put("uri", "spotify:episode:abcdefghijklmnopqrstuv").put("name", "The ocean")
+            .put("duration", JSONObject().put("totalMilliseconds", 9_000_000))
+            .put("description", "Exploring the deep sea")
+            .put("releaseDate", JSONObject().put("year", 2026).put("month", 12).put("day", 1))
+            .put("contentRating", JSONObject().put("label", "EXPLICIT"))
+            .put("playability", JSONObject().put("playable", true))
+            .put("coverArt", JSONObject().put("sources", artwork))
+        val response = JSONObject().put("data", JSONObject().put("podcastUnionV2", rawShow.put("episodesV2",
+            JSONObject().put("totalCount", 27).put("items", JSONArray().put(JSONObject()
+                .put("entity", JSONObject().put("data", rawEpisode)))))))
+
+        val page = PodcastCatalog.graphqlShowPage(response, "spotify:show:1234567890123456789012", offset = 10, limit = 1)
+        val entity = page.getJSONObject("entity")
+        val episode = page.getJSONArray("items").getJSONObject(0)
+        assertEquals("Science Hour", entity.getString("title"))
+        assertEquals("spotify:episode:abcdefghijklmnopqrstuv", episode.getString("id"))
+        assertEquals("spotify:show:1234567890123456789012", episode.getString("showId"))
+        assertEquals("2026-12-01", episode.getString("releaseDate"))
+        assertEquals(9_000_000L, episode.getLong("durationMs"))
+        assertTrue(episode.getBoolean("explicit"))
+        assertEquals(27, page.getInt("total"))
+        assertEquals(10, page.getInt("offset"))
+    }
 }
