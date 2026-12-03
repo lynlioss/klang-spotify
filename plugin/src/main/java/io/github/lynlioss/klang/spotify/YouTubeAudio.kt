@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit
 internal object YouTubeAudio {
     private val http = OkHttpClient.Builder().connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS).callTimeout(2, TimeUnit.SECONDS).build()
+    private val videoHttp = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS).build()
     private const val AGENT = "com.google.android.apps.youtube.vr.oculus/1.37 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)"
     private const val ORIGIN = "https://music.youtube.com"
     internal fun playerRequest(id: String): Request {
@@ -46,7 +48,7 @@ internal object YouTubeAudio {
 
     /** Fast native Innertube extraction for podcasts: returns both progressive MP4 and adaptive video/audio formats. */
     suspend fun videoInfo(id: String): JSONObject {
-        val response = JSONObject(ImportHttp.execute(playerRequest(id), http))
+        val response = JSONObject(ImportHttp.execute(playerRequest(id), videoHttp))
         return parseVideo(id, response)
     }
 
@@ -54,7 +56,7 @@ internal object YouTubeAudio {
         val request = Request.Builder().url(url).apply {
             headers.keys().forEach { header(it, headers.getString(it)) }
         }.header("Range", "bytes=0-63").build()
-        probe(request)
+        probe(request, videoHttp)
     }
 
     internal fun parseVideo(id: String, response: JSONObject): JSONObject {
@@ -208,8 +210,8 @@ internal object YouTubeAudio {
         value.length <= 16_384 && uri.scheme == "https" && uri.userInfo == null &&
             uri.host?.endsWith(".googlevideo.com") == true
     }.getOrDefault(false)
-    private suspend fun probe(request: Request): Unit = suspendCancellableCoroutine { continuation ->
-        val call = http.newCall(request)
+    private suspend fun probe(request: Request, client: OkHttpClient = http): Unit = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }

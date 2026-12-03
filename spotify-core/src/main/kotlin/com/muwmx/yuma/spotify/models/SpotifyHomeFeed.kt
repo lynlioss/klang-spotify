@@ -71,6 +71,8 @@ sealed class SpotifyHomeFeedItem {
         val publisher: String?,
         val description: String?,
         val totalEpisodes: Int = 0,
+        val mediaType: String? = null,
+        val podcastType: String? = null,
         override val imageUrl: String?,
         override val images: List<SpotifyImage> = emptyList(),
     ) : SpotifyHomeFeedItem()
@@ -87,6 +89,10 @@ sealed class SpotifyHomeFeedItem {
         val publisher: String?,
         val explicit: Boolean = false,
         val playable: Boolean = true,
+        val mediaType: String? = null,
+        val showMediaType: String? = null,
+        val isShort: Boolean = false,
+        val episodeType: String? = null,
         override val imageUrl: String?,
         override val images: List<SpotifyImage> = emptyList(),
     ) : SpotifyHomeFeedItem()

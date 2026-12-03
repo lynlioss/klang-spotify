@@ -54,12 +54,22 @@ internal class PodcastCatalog(private val context: Context? = null) {
     }
     suspend fun home(limit: Int): JSONObject {
         val capped = limit.coerceIn(1, 100)
-        fun extractPodcastItems(feed: moe.rukamori.archivetune.spotify.models.SpotifyHomeFeed): List<JSONObject> =
-            feed.sections.flatMap { section ->
+        fun extractPodcastItems(feed: moe.rukamori.archivetune.spotify.models.SpotifyHomeFeed): List<JSONObject> {
+            val excludedShowIds = mutableSetOf<String>()
+            feed.sections.forEach { section ->
+                section.items.forEach { item ->
+                    if (item is SpotifyHomeFeedItem.Podcast && isVideoOnlyCreatorShow(item.mediaType, item.podcastType)) {
+                        excludedShowIds += item.id
+                    }
+                }
+            }
+            return feed.sections.flatMap { section ->
+                if (section.typename == "HomeShortsSectionData") return@flatMap emptyList()
                 val sectionTitle = section.title?.takeIf { it.isNotBlank() } ?: "Recommended podcasts"
                 section.items.mapNotNull { item ->
                     when (item) {
                         is SpotifyHomeFeedItem.Podcast -> {
+                            if (item.id in excludedShowIds) return@mapNotNull null
                             val images = JSONArray(item.images.map { img ->
                                 JSONObject().put("url", img.url).put("width", img.width ?: 0).put("height", img.height ?: 0)
                             })
@@ -72,6 +82,10 @@ internal class PodcastCatalog(private val context: Context? = null) {
                             show(raw).put("section", sectionTitle)
                         }
                         is SpotifyHomeFeedItem.Episode -> {
+                            if (item.showId != null && item.showId in excludedShowIds) return@mapNotNull null
+                            if (isVideoOnlyCreatorEpisode(item.mediaType, item.showMediaType, item.isShort, item.episodeType, item.durationMs, fromHome = true)) {
+                                return@mapNotNull null
+                            }
                             val images = JSONArray(item.images.map { img ->
                                 JSONObject().put("url", img.url).put("width", img.width ?: 0).put("height", img.height ?: 0)
                             })
@@ -92,6 +106,7 @@ internal class PodcastCatalog(private val context: Context? = null) {
                     }
                 }
             }
+        }
         val facetFeed = runCatching { Spotify.home(sectionItemsLimit = 15, facet = "podcasts-chip").getOrThrow() }.getOrNull()
         var items = facetFeed?.let(::extractPodcastItems).orEmpty()
         if (items.isEmpty()) {
@@ -150,8 +165,45 @@ internal class PodcastCatalog(private val context: Context? = null) {
         private fun images(raw: JSONObject): JSONArray = raw.optJSONObject("coverArt")
             ?.optJSONArray("sources") ?: JSONArray()
 
+        private fun jsonMediaType(data: JSONObject?): String? {
+            if (data == null) return null
+            data.optString("mediaType").takeIf { it.isNotBlank() }?.let { return it.uppercase() }
+            val arr = data.optJSONArray("mediaTypes") ?: return null
+            val types = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank)?.uppercase() }.toSet()
+            return when {
+                types.isEmpty() -> null
+                "AUDIO" in types && "VIDEO" in types -> "MIXED"
+                "VIDEO" in types -> "VIDEO"
+                "AUDIO" in types -> "AUDIO"
+                else -> types.first()
+            }
+        }
+
+        internal fun isVideoOnlyCreatorShow(mediaType: String?, podcastType: String?): Boolean {
+            if (mediaType.equals("VIDEO", ignoreCase = true)) return true
+            return podcastType?.uppercase() in setOf("VIDEO", "CREATOR_VIDEO", "AUDIOBOOK", "COURSE", "CLIP")
+        }
+
+        internal fun isVideoOnlyCreatorEpisode(
+            mediaType: String?,
+            showMediaType: String?,
+            isShort: Boolean,
+            episodeType: String?,
+            durationMs: Long,
+            fromHome: Boolean,
+        ): Boolean {
+            if (isShort) return true
+            if (episodeType?.uppercase() in setOf("TRAILER", "CLIP", "VIDEO_CLIP", "SHORT")) return true
+            if (showMediaType.equals("VIDEO", ignoreCase = true)) return true
+            if (fromHome && mediaType.equals("VIDEO", ignoreCase = true) && durationMs in 1 until 20 * 60_000L) return true
+            return false
+        }
+
         private fun rawShow(data: JSONObject): JSONObject? {
             if (data.optString("__typename") != "Podcast") return null
+            if (isVideoOnlyCreatorShow(jsonMediaType(data), data.optString("podcastType").ifBlank { data.optString("type") })) {
+                return null
+            }
             val uri = data.optString("uri")
             val id = uri.substringAfterLast(':').takeIf { it.matches(Regex("[A-Za-z0-9]{22}")) } ?: return null
             return JSONObject().put("id", id).put("name", data.optString("name"))
@@ -169,8 +221,13 @@ internal class PodcastCatalog(private val context: Context? = null) {
                 val uri = data.optString("uri")
                 val id = uri.substringAfterLast(':').takeIf { it.matches(Regex("[A-Za-z0-9]{22}")) } ?: return@mapNotNull null
                 val showData = data.optJSONObject("podcastV2")?.optJSONObject("data")
-                val rawShow = showData?.let(::rawShow)
                 val durationMs = data.optJSONObject("duration")?.optLong("totalMilliseconds") ?: 0L
+                val isShort = data.optBoolean("isPodcastShort") || data.optBoolean("isShort")
+                val epType = data.optString("type").ifBlank { data.optString("episodeType") }
+                if (isVideoOnlyCreatorEpisode(jsonMediaType(data), jsonMediaType(showData), isShort, epType, durationMs, fromHome = false)) {
+                    return@mapNotNull null
+                }
+                val rawShow = showData?.let(::rawShow)
                 val rating = data.optJSONObject("contentRating")?.optString("label")
                 val release = data.optJSONObject("releaseDate")?.let { date ->
                     val year = date.optInt("year")

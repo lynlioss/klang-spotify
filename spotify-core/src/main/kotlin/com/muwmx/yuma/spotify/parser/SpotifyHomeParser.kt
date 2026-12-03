@@ -68,6 +68,21 @@ internal object SpotifyHomeParser {
         }
     }
 
+    private fun parseMediaType(data: JsonObject?): String? {
+        if (data == null) return null
+        data.str("mediaType")?.takeIf { it.isNotBlank() }?.let { return it.uppercase() }
+        val types = data.arr("mediaTypes")?.mapNotNull { elem ->
+            runCatching { elem.toString().trim('"').uppercase() }.getOrNull()?.takeIf { it.isNotBlank() }
+        }.orEmpty().toSet()
+        return when {
+            types.isEmpty() -> null
+            "AUDIO" in types && "VIDEO" in types -> "MIXED"
+            "VIDEO" in types -> "VIDEO"
+            "AUDIO" in types -> "AUDIO"
+            else -> types.first()
+        }
+    }
+
     fun parseHomePodcast(data: JsonObject): SpotifyHomeFeedItem.Podcast? {
         val uri = data.str("uri") ?: return null
         if (!uri.startsWith("spotify:show:")) return null
@@ -84,6 +99,8 @@ internal object SpotifyHomeParser {
             publisher = publisher,
             description = data.str("description"),
             totalEpisodes = totalEpisodes,
+            mediaType = parseMediaType(data),
+            podcastType = data.str("podcastType") ?: data.str("type"),
             imageUrl = imageUrl,
             images = images,
         )
@@ -117,6 +134,7 @@ internal object SpotifyHomeParser {
         }
         val explicit = data.obj("contentRating")?.str("label").equals("EXPLICIT", ignoreCase = true)
         val playable = data.obj("playability")?.bool("playable") ?: true
+        val isShort = data.bool("isPodcastShort") == true || data.bool("isShort") == true
         return SpotifyHomeFeedItem.Episode(
             uri = uri,
             id = id,
@@ -129,6 +147,10 @@ internal object SpotifyHomeParser {
             publisher = showData?.obj("publisher")?.str("name") ?: showData?.str("publisher"),
             explicit = explicit,
             playable = playable,
+            mediaType = parseMediaType(data),
+            showMediaType = parseMediaType(showData),
+            isShort = isShort,
+            episodeType = data.str("type") ?: data.str("episodeType"),
             imageUrl = imageUrl,
             images = bestImages,
         )

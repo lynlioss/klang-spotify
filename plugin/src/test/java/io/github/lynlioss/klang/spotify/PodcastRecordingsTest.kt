@@ -134,4 +134,18 @@ class PodcastRecordingsTest {
         assertEquals(7200.0, parsed[0].getDouble("duration"), 0.01)
         assertEquals("https://i.ytimg.com/vi/abc12345678/maxresdefault.jpg", parsed[0].getString("thumbnail"))
     }
+
+    @Test fun filtersVideoOnlyCreatorChannelsWhileKeepingAudioAndMixedPodcasts() {
+        assertTrue(PodcastCatalog.isVideoOnlyCreatorShow("VIDEO", null))
+        assertTrue(PodcastCatalog.isVideoOnlyCreatorShow(null, "CREATOR_VIDEO"))
+        assertFalse(PodcastCatalog.isVideoOnlyCreatorShow("AUDIO", null))
+        assertFalse(PodcastCatalog.isVideoOnlyCreatorShow("MIXED", null))
+        assertFalse(PodcastCatalog.isVideoOnlyCreatorShow(null, null))
+
+        assertTrue(PodcastCatalog.isVideoOnlyCreatorEpisode("VIDEO", "VIDEO", false, null, 900_000L, fromHome = true))
+        assertTrue(PodcastCatalog.isVideoOnlyCreatorEpisode("AUDIO", "AUDIO", true, null, 3_600_000L, fromHome = true))
+        assertTrue(PodcastCatalog.isVideoOnlyCreatorEpisode("AUDIO", "AUDIO", false, "TRAILER", 120_000L, fromHome = false))
+        assertFalse(PodcastCatalog.isVideoOnlyCreatorEpisode("MIXED", "MIXED", false, "FULL", 5_400_000L, fromHome = true))
+        assertFalse(PodcastCatalog.isVideoOnlyCreatorEpisode("AUDIO", "AUDIO", false, "FULL", 900_000L, fromHome = true))
+    }
 }

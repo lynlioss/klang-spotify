@@ -235,10 +235,10 @@ internal class PodcastRecordings(private val context: Context) {
             if (podcastMatchScore(item, info) == null) continue
             val selection = selectPodcastQuality(info, requestedQuality) ?: continue
             val primaryHeaders = extractHttpHeaders(info, selection.primaryFormat)
-            // Probe native URL quickly so we fall back to yt-dlp if CDN rejects it.
+            // Probe native URL quickly so we fall back cleanly if CDN rejects it.
             if (info.optBoolean("nativePlayback")) {
                 val ok = runCatching {
-                    withTimeout(3_000) {
+                    withTimeout(5_000) {
                         YouTubeAudio.probeUrl(selection.primaryFormat.getString("url"), primaryHeaders)
                         selection.videoFormat?.let { vf ->
                             YouTubeAudio.probeUrl(vf.getString("url"), extractHttpHeaders(info, vf))
@@ -246,6 +246,18 @@ internal class PodcastRecordings(private val context: Context) {
                     }
                 }.isSuccess
                 if (!ok) {
+                    // If adaptive video URL was rejected, try progressive MP4 from the same native info before spawning yt-dlp.
+                    val prog = if (requestedQuality != "audio" && selection.videoFormat != null) selectPodcastVideo(info) else null
+                    if (prog != null) {
+                        val progOk = runCatching {
+                            withTimeout(5_000) { YouTubeAudio.probeUrl(prog.getString("url"), extractHttpHeaders(info, prog)) }
+                        }.isSuccess
+                        if (progOk) {
+                            val h = prog.optInt("height")
+                            val progSelection = PodcastQualitySelection(prog, null, hasVideo = true, selectedId = requestedQuality, formatLabel = "${h}p video")
+                            return buildStreamResult(episodeId, videoId, info, progSelection, key)
+                        }
+                    }
                     synchronized(infos) { infos.remove(videoId) }
                     val fallbackInfo = try {
                         ytDlpExtract("https://www.youtube.com/watch?v=$videoId")

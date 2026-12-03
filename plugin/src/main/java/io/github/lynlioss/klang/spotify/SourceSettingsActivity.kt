@@ -765,6 +765,9 @@ class SourceSettingsActivity : ComponentActivity() {
                                     Switch(
                                         checked = source == "auto",
                                         onCheckedChange = null,
+                                        colors = SwitchDefaults.colors(
+                                            checkedIconColor = MaterialTheme.colorScheme.primary,
+                                        ),
                                         thumbContent = { if (source == "auto") Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) },
                                     )
                                 },
@@ -1050,7 +1053,17 @@ class SourceSettingsActivity : ComponentActivity() {
             modifier = Modifier.fillMaxWidth().selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect),
             leadingContent = { Icon(icon, null, tint = if (enabled) content else content.copy(alpha = 0.38f)) },
             supportingContent = { Text(subtitle, color = if (enabled) supporting else supporting.copy(alpha = 0.38f)) },
-            trailingContent = { RadioButton(selected = selected, onClick = null, enabled = enabled) },
+            trailingContent = {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    enabled = enabled,
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = content,
+                        unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            },
             colors = ListItemDefaults.segmentedColors(
                 containerColor = container,
                 contentColor = if (enabled) content else content.copy(alpha = 0.38f),
