@@ -46,7 +46,8 @@ object SpotifyLibraryApi {
     suspend fun home(
         sectionItemsLimit: Int = 10,
         timeZone: String = java.util.TimeZone.getDefault().id,
-    ): Result<SpotifyHomeFeed> = SpotifyFeedApi.home(sectionItemsLimit, timeZone)
+        facet: String = "",
+    ): Result<SpotifyHomeFeed> = SpotifyFeedApi.home(sectionItemsLimit, timeZone, facet)
     suspend fun album(albumId: String): Result<SpotifyAlbum> = SpotifyAlbumApi.album(albumId)
     suspend fun artist(artistId: String): Result<SpotifyArtist> = SpotifyArtistApi.artist(artistId)
     suspend fun artistTopTracks(artistId: String, market: String = "US"): Result<ArtistTopTracksResponse> =

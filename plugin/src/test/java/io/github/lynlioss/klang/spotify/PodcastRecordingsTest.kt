@@ -86,4 +86,52 @@ class PodcastRecordingsTest {
         assertEquals(27, page.getInt("total"))
         assertEquals(10, page.getInt("offset"))
     }
+
+    @Test fun qualitySelectionSupportsProgressiveAdaptiveAndAudioOnly() {
+        fun prog(height: Int, id: String) = JSONObject().put("format_id", id)
+            .put("url", "https://r1.googlevideo.com/videoplayback?itag=$id")
+            .put("ext", "mp4").put("protocol", "https").put("vcodec", "avc1.64001f").put("acodec", "mp4a.40.2").put("height", height)
+        fun adaptVideo(height: Int, id: String) = JSONObject().put("format_id", id)
+            .put("url", "https://r1.googlevideo.com/videoplayback?itag=$id")
+            .put("ext", "mp4").put("protocol", "https").put("vcodec", "avc1.640028").put("acodec", "none").put("height", height).put("tbr", height * 3.0)
+        val audio = JSONObject().put("format_id", "140")
+            .put("url", "https://r1.googlevideo.com/videoplayback?itag=140")
+            .put("ext", "m4a").put("protocol", "https").put("vcodec", "none").put("acodec", "mp4a.40.2").put("abr", 128.0)
+        val info = JSONObject().put("formats", JSONArray()
+            .put(prog(360, "18")).put(adaptVideo(720, "136")).put(adaptVideo(1080, "137")).put(audio))
+
+        val qualities = availablePodcastQualities(info).map { it.getString("id") }
+        assertEquals(listOf("auto", "1080", "720", "360", "audio"), qualities)
+
+        val hd1080 = selectPodcastQuality(info, "1080")!!
+        assertTrue(hd1080.hasVideo)
+        assertEquals("140", hd1080.primaryFormat.getString("format_id"))
+        assertEquals("137", hd1080.videoFormat!!.getString("format_id"))
+
+        val sd360 = selectPodcastQuality(info, "360")!!
+        assertTrue(sd360.hasVideo)
+        assertEquals("18", sd360.primaryFormat.getString("format_id"))
+        assertNull(sd360.videoFormat)
+
+        val audioOnly = selectPodcastQuality(info, "audio")!!
+        assertFalse(audioOnly.hasVideo)
+        assertEquals("140", audioOnly.primaryFormat.getString("format_id"))
+        assertNull(audioOnly.videoFormat)
+    }
+
+    @Test fun nativeYouTubeSearchParsesVideoRenderersAndThumbnails() {
+        val renderer = JSONObject().put("videoId", "abc12345678")
+            .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Science Hour: The ocean with Sam 42"))))
+            .put("ownerText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Science Hour"))))
+            .put("lengthText", JSONObject().put("simpleText", "2:00:00"))
+            .put("thumbnail", JSONObject().put("thumbnails", JSONArray()
+                .put(JSONObject().put("url", "https://i.ytimg.com/vi/abc12345678/hqdefault.jpg?sqp=1").put("width", 480).put("height", 360))
+                .put(JSONObject().put("url", "https://i.ytimg.com/vi/abc12345678/maxresdefault.jpg?sqp=1").put("width", 1280).put("height", 720))))
+        val response = JSONObject().put("contents", JSONObject().put("videoRenderer", renderer))
+        val parsed = YouTubePodcastSearch.parseSearch(response)
+        assertEquals(1, parsed.size)
+        assertEquals("abc12345678", parsed[0].getString("id"))
+        assertEquals(7200.0, parsed[0].getDouble("duration"), 0.01)
+        assertEquals("https://i.ytimg.com/vi/abc12345678/maxresdefault.jpg", parsed[0].getString("thumbnail"))
+    }
 }

@@ -17,8 +17,8 @@ internal class RecordingSources private constructor(private val context: Context
     private val locks = RecordingLocks()
     private val prefs get() = context.getSharedPreferences("source_preferences", Context.MODE_PRIVATE)
     suspend fun resolve(item: JSONObject, processId: String, refresh: Boolean = false, playback: Boolean = true, forDownload: Boolean = false,
-        trace: PlaybackTrace? = null): JSONObject {
-        if (item.optString("kind") == "episode") return podcasts.resolve(item, processId, refresh)
+        trace: PlaybackTrace? = null, quality: String = "auto"): JSONObject {
+        if (item.optString("kind") == "episode") return podcasts.resolve(item, processId, refresh, quality)
         if (playback) BackgroundMatches.playbackStarted()
         try {
             require(item.optBoolean("available", true) && !item.optBoolean("local")) { "This Spotify item isn't available for matching." }
@@ -137,7 +137,9 @@ internal class RecordingSources private constructor(private val context: Context
         }
     }
 
-    fun clearCache() { synchronized(streams) { streams.clear() } }
+    suspend fun resolvePodcastThumbnails(items: List<JSONObject>): Map<String, String> = podcasts.resolveThumbnails(items)
+
+    fun clearCache() { synchronized(streams) { streams.clear() }; podcasts.clearCache() }
     suspend fun download(item: JSONObject, output: ParcelFileDescriptor, processId: String,
         progress: (JSONObject) -> Unit): JSONObject {
         if (item.optString("kind") == "episode") return podcasts.download(item, output, processId, progress)

@@ -1,14 +1,30 @@
 package io.github.lynlioss.klang.spotify
 
+import android.content.Context
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import moe.rukamori.archivetune.spotify.Spotify
 import moe.rukamori.archivetune.spotify.SpotifyGraphqlClient
+import moe.rukamori.archivetune.spotify.models.SpotifyHomeFeedItem
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Podcast entities keep their own catalog kinds all the way to Klang. */
-internal class PodcastCatalog {
+internal class PodcastCatalog(private val context: Context? = null) {
+    private fun applyCachedThumbnails(items: List<JSONObject>): List<JSONObject> {
+        val ctx = context ?: return items
+        val episodeIds = items.filter { it.optString("kind") == "episode" }.mapNotNull { it.optString("id").takeIf(String::isNotBlank) }
+        if (episodeIds.isEmpty()) return items
+        val matches = runCatching { RecordingDatabase.get(ctx).podcastMatches(episodeIds) }.getOrDefault(emptyMap())
+        if (matches.isEmpty()) return items
+        items.forEach { item ->
+            val match = matches[item.optString("id")] ?: return@forEach
+            val thumb = match.thumbnail ?: "https://i.ytimg.com/vi/${match.videoId}/hqdefault.jpg"
+            item.put("artwork", thumb)
+            item.put("video", match.hasVideo)
+        }
+        return items
+    }
     private fun id(value: String, kind: String) = value.removePrefix("spotify:$kind:").also {
         require(it.matches(Regex("[A-Za-z0-9]{22}"))) { "Invalid $kind ID" }
     }
@@ -32,26 +48,78 @@ internal class PodcastCatalog {
         val episodesResponse = JSONObject(Spotify.searchPodcastEpisodes(query, pageSize, offset).toString())
         val shows = graphqlSection(showsResponse, "podcasts")
         val episodes = graphqlSection(episodesResponse, "episodes")
-        val items = graphqlShows(shows) + graphqlEpisodes(episodes)
+        val items = applyCachedThumbnails(graphqlShows(shows) + graphqlEpisodes(episodes))
         return CatalogCodec.page("Podcasts", items, offset.coerceAtLeast(0),
             maxOf(shows.optInt("totalCount"), episodes.optInt("totalCount")), pageSize)
+    }
+    suspend fun home(limit: Int): JSONObject {
+        val capped = limit.coerceIn(1, 100)
+        fun extractPodcastItems(feed: moe.rukamori.archivetune.spotify.models.SpotifyHomeFeed): List<JSONObject> =
+            feed.sections.flatMap { section ->
+                val sectionTitle = section.title?.takeIf { it.isNotBlank() } ?: "Recommended podcasts"
+                section.items.mapNotNull { item ->
+                    when (item) {
+                        is SpotifyHomeFeedItem.Podcast -> {
+                            val images = JSONArray(item.images.map { img ->
+                                JSONObject().put("url", img.url).put("width", img.width ?: 0).put("height", img.height ?: 0)
+                            })
+                            if (images.length() == 0 && !item.imageUrl.isNullOrBlank()) {
+                                images.put(JSONObject().put("url", item.imageUrl).put("width", 640).put("height", 640))
+                            }
+                            val raw = JSONObject().put("id", item.id).put("name", item.name)
+                                .put("publisher", item.publisher.orEmpty()).put("description", item.description.orEmpty())
+                                .put("total_episodes", item.totalEpisodes).put("images", images)
+                            show(raw).put("section", sectionTitle)
+                        }
+                        is SpotifyHomeFeedItem.Episode -> {
+                            val images = JSONArray(item.images.map { img ->
+                                JSONObject().put("url", img.url).put("width", img.width ?: 0).put("height", img.height ?: 0)
+                            })
+                            if (images.length() == 0 && !item.imageUrl.isNullOrBlank()) {
+                                images.put(JSONObject().put("url", item.imageUrl).put("width", 640).put("height", 640))
+                            }
+                            val rawShow = item.showId?.let { sid ->
+                                JSONObject().put("id", sid).put("name", item.showName.orEmpty())
+                                    .put("publisher", item.publisher.orEmpty()).put("images", images)
+                            }
+                            val rawEp = JSONObject().put("id", item.id).put("name", item.name)
+                                .put("duration_ms", item.durationMs).put("description", item.description.orEmpty())
+                                .put("release_date", item.releaseDate.orEmpty()).put("explicit", item.explicit)
+                                .put("is_playable", item.playable).put("images", images)
+                            episode(rawEp, rawShow).put("section", sectionTitle)
+                        }
+                        else -> null
+                    }
+                }
+            }
+        val facetFeed = runCatching { Spotify.home(sectionItemsLimit = 15, facet = "podcasts-chip").getOrThrow() }.getOrNull()
+        var items = facetFeed?.let(::extractPodcastItems).orEmpty()
+        if (items.isEmpty()) {
+            val mainFeed = runCatching { Spotify.home(sectionItemsLimit = 15, facet = "").getOrThrow() }.getOrNull()
+            items = mainFeed?.let(::extractPodcastItems).orEmpty()
+        }
+        val enriched = applyCachedThumbnails(items.distinctBy { it.optString("id") })
+        return CatalogCodec.page("Podcasts for you", enriched.take(capped), 0, enriched.size, capped)
     }
     suspend fun library(kind: String, offset: Int, limit: Int): JSONObject {
         val plural = if (kind == "show") "shows" else "episodes"
         val page = get("me/$plural", mapOf("offset" to "$offset", "limit" to "${limit.coerceAtMost(50)}"))
-        val items = page.optJSONArray("items").objectsOrEmpty().mapNotNull { saved ->
+        val items = applyCachedThumbnails(page.optJSONArray("items").objectsOrEmpty().mapNotNull { saved ->
             saved.optJSONObject(kind)?.let { if (kind == "show") show(it) else episode(it) }
-        }
+        })
         return CatalogCodec.page("Your podcasts", items, offset, page.optInt("total"), limit.coerceAtMost(50))
     }
     suspend fun lookup(uri: String, offset: Int, limit: Int): JSONObject {
         if (uri.startsWith("spotify:episode:")) {
-            val item = episode(get("episodes/${id(uri, "episode")}"))
+            val item = applyCachedThumbnails(listOf(episode(get("episodes/${id(uri, "episode")}")))).first()
             return CatalogCodec.page(item.getString("title"), listOf(item), entity = item)
         }
         id(uri, "show")
         val response = JSONObject(Spotify.podcastEpisodes(uri, limit.coerceAtMost(100), offset).toString())
-        return graphqlShowPage(response, uri, offset, limit.coerceAtMost(100))
+        val page = graphqlShowPage(response, uri, offset, limit.coerceAtMost(100))
+        val items = page.optJSONArray("items").objectsOrEmpty()
+        applyCachedThumbnails(items)
+        return page
     }
     companion object {
         internal fun graphqlShowPage(response: JSONObject, uri: String, offset: Int, limit: Int): JSONObject {

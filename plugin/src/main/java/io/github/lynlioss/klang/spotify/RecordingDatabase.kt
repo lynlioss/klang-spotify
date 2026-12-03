@@ -28,9 +28,10 @@ internal data class MatchTask(val key: String, val account: String, val item: JS
 internal data class MatchStats(val songs: Int, val matched: Int, val verified: Int, val pending: Int, val bytes: Long)
 internal data class MatchStatus(val state: String, val verified: Boolean, val retryAt: Long, val candidates: List<JSONObject>)
 internal data class LibraryTask(val key: String, val account: String, val kind: String, val id: String, val offset: Int, val attempts: Int, val leaseUntil: Long = 0)
+internal data class PodcastMatch(val episodeId: String, val videoId: String, val thumbnail: String?, val hasVideo: Boolean, val updatedAt: Long)
 
 /** Durable queue and per-song updates avoid rewriting a whole library for each recording match. */
-internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelper(context, NAME, null, 3) {
+internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelper(context, NAME, null, 4) {
     private val legacy = File(context.filesDir, "playback/recording-matches.json")
     private val cacheState = context.getSharedPreferences("recording_cache_state", Context.MODE_PRIVATE)
     @Volatile var generation = cacheState.getLong("generation", 0)
@@ -43,6 +44,7 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
         db.execSQL("CREATE INDEX matching_work ON songs(account, priority DESC, retryAt, touched)")
         db.execSQL("CREATE TABLE migrations (name TEXT PRIMARY KEY)")
         createLibrary(db)
+        createPodcastMatches(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -59,6 +61,12 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
                 FROM old_matches ORDER BY (candidates!='[]'),verified,matchedAt,touched""")
             db.execSQL("DROP TABLE old_matches")
         }
+        if (oldVersion < 4) {
+            createPodcastMatches(db)
+        }
+    }
+    private fun createPodcastMatches(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS podcast_matches (episodeId TEXT PRIMARY KEY, videoId TEXT NOT NULL, thumbnail TEXT NOT NULL DEFAULT '', hasVideo INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0)")
     }
     private fun createLibrary(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE library_pages (key TEXT PRIMARY KEY, account TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, offset INTEGER NOT NULL DEFAULT 0, scannedAt INTEGER NOT NULL DEFAULT 0, retryAt INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, leaseUntil INTEGER NOT NULL DEFAULT 0)")
@@ -272,11 +280,63 @@ internal class RecordingDatabase(private val context: Context) : SQLiteOpenHelpe
                 listOf("", "-wal", "-shm", "-journal").sumOf { File(context.getDatabasePath(NAME).path + it).length() })
         }
     }
+    @Synchronized fun podcastMatch(episodeId: String): PodcastMatch? {
+        if (episodeId.isBlank()) return null
+        return readableDatabase.rawQuery(
+            "SELECT videoId, thumbnail, hasVideo, updatedAt FROM podcast_matches WHERE episodeId=?",
+            arrayOf(episodeId),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null
+            else PodcastMatch(
+                episodeId = episodeId,
+                videoId = cursor.getString(0),
+                thumbnail = cursor.getString(1).takeIf { it.startsWith("https://") },
+                hasVideo = cursor.getInt(2) != 0,
+                updatedAt = cursor.getLong(3),
+            )
+        }
+    }
+    @Synchronized fun podcastMatches(episodeIds: List<String>): Map<String, PodcastMatch> {
+        val clean = episodeIds.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, PodcastMatch>()
+        clean.chunked(100).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            readableDatabase.rawQuery(
+                "SELECT episodeId, videoId, thumbnail, hasVideo, updatedAt FROM podcast_matches WHERE episodeId IN ($placeholders)",
+                chunk.toTypedArray(),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    result[id] = PodcastMatch(
+                        episodeId = id,
+                        videoId = cursor.getString(1),
+                        thumbnail = cursor.getString(2).takeIf { it.startsWith("https://") },
+                        hasVideo = cursor.getInt(3) != 0,
+                        updatedAt = cursor.getLong(4),
+                    )
+                }
+            }
+        }
+        return result
+    }
+    @Synchronized fun savePodcastMatch(episodeId: String, videoId: String, thumbnail: String?, hasVideo: Boolean) {
+        if (episodeId.isBlank() || !videoId.matches(Regex("[A-Za-z0-9_-]{11}"))) return
+        val values = ContentValues().apply {
+            put("episodeId", episodeId)
+            put("videoId", videoId)
+            put("thumbnail", thumbnail?.takeIf { it.startsWith("https://") }.orEmpty())
+            put("hasVideo", if (hasVideo) 1 else 0)
+            put("updatedAt", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("podcast_matches", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
     @Synchronized fun clear() {
         generation++
         check(cacheState.edit().putLong("generation", generation).commit()) { "Couldn't reset the playback cache." }
         writableDatabase.delete("songs", null, null)
         writableDatabase.delete("library_pages", null, null)
+        writableDatabase.delete("podcast_matches", null, null)
         writableDatabase.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
         writableDatabase.execSQL("VACUUM")
         legacy.delete(); File(legacy.parentFile, "${legacy.name}.tmp").delete()

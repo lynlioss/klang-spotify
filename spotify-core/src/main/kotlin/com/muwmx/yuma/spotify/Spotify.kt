@@ -219,7 +219,8 @@ object Spotify {
             java.util.TimeZone
                 .getDefault()
                 .id,
-    ): Result<SpotifyHomeFeed> = SpotifyLibraryApi.home(sectionItemsLimit, timeZone)
+        facet: String = "",
+    ): Result<SpotifyHomeFeed> = SpotifyLibraryApi.home(sectionItemsLimit, timeZone, facet)
 
     // ── Albums & Artists ───────────────────────────────────────────────
 

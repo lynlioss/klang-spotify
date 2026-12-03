@@ -44,6 +44,85 @@ internal object YouTubeAudio {
         return trace.measure("probe_audio") { playable(info) }
     }
 
+    /** Fast native Innertube extraction for podcasts: returns both progressive MP4 and adaptive video/audio formats. */
+    suspend fun videoInfo(id: String): JSONObject {
+        val response = JSONObject(ImportHttp.execute(playerRequest(id), http))
+        return parseVideo(id, response)
+    }
+
+    suspend fun probeUrl(url: String, headers: JSONObject) {
+        val request = Request.Builder().url(url).apply {
+            headers.keys().forEach { header(it, headers.getString(it)) }
+        }.header("Range", "bytes=0-63").build()
+        probe(request)
+    }
+
+    internal fun parseVideo(id: String, response: JSONObject): JSONObject {
+        val status = response.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+        if (status != "OK") throw DirectAudioException("YouTube player status: ${status.take(40)}")
+        val details = response.getJSONObject("videoDetails")
+        require(details.getString("videoId") == id && !details.optBoolean("isLiveContent"))
+        val duration = details.optString("lengthSeconds").toLongOrNull() ?: 0
+        require(duration > 0)
+        val streaming = response.getJSONObject("streamingData")
+        require(streaming.optJSONArray("licenseInfos").let { it == null || it.length() == 0 })
+        val formats = mutableListOf<JSONObject>()
+        fun addFormat(format: JSONObject) {
+            val mime = format.optString("mimeType")
+            val url = format.optString("url")
+            if (format.has("signatureCipher") || format.has("cipher") || format.optBoolean("isDrc") ||
+                format.has("drmFamilies") || !isAudioUrl(url)) return
+            val codecsRaw = Regex("codecs=\"([^\"]+)\"").find(mime)?.groupValues?.get(1) ?: return
+            val codecs = codecsRaw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+            val isAudioOnly = mime.startsWith("audio/")
+            val isVideo = mime.startsWith("video/")
+            if (!isAudioOnly && !isVideo) return
+            val ext = when {
+                mime.contains("mp4") -> if (isAudioOnly) "m4a" else "mp4"
+                mime.contains("webm") -> "webm"
+                else -> return
+            }
+            if (isAudioOnly) {
+                val track = format.optJSONObject("audioTrack")
+                if (track != null && !track.optBoolean("audioIsDefault", true)) return
+                val acodec = codecs.firstOrNull() ?: return
+                if (acodec != "opus" && !acodec.startsWith("mp4a.")) return
+                formats += JSONObject().put("format_id", format.getInt("itag").toString()).put("url", url)
+                    .put("ext", ext).put("protocol", "https").put("vcodec", "none").put("acodec", acodec)
+                    .put("abr", format.optLong("bitrate") / 1000.0)
+                    .put("filesize", format.optString("contentLength")).put("lastModified", format.optString("lastModified"))
+                    .put("http_headers", JSONObject().put("User-Agent", AGENT))
+            } else {
+                val vcodec = codecs.firstOrNull() ?: return
+                val acodec = codecs.getOrNull(1) ?: "none"
+                val height = format.optInt("height")
+                if (height <= 0) return
+                // Prefer H.264/VP9/AV1 MP4/WebM supported natively by Android Media3.
+                if (!vcodec.startsWith("avc1") && !vcodec.startsWith("vp9") && !vcodec.startsWith("vp09") && !vcodec.startsWith("av01")) return
+                formats += JSONObject().put("format_id", format.getInt("itag").toString()).put("url", url)
+                    .put("ext", ext).put("protocol", "https").put("vcodec", vcodec).put("acodec", acodec)
+                    .put("height", height).put("fps", format.optInt("fps", 30))
+                    .put("tbr", format.optLong("bitrate") / 1000.0)
+                    .put("filesize", format.optString("contentLength")).put("lastModified", format.optString("lastModified"))
+                    .put("http_headers", JSONObject().put("User-Agent", AGENT))
+            }
+        }
+        val progressive = streaming.optJSONArray("formats") ?: JSONArray()
+        for (i in 0 until progressive.length()) addFormat(progressive.getJSONObject(i))
+        val adaptive = streaming.optJSONArray("adaptiveFormats") ?: JSONArray()
+        for (i in 0 until adaptive.length()) addFormat(adaptive.getJSONObject(i))
+        require(formats.isNotEmpty()) { "The direct player did not return accessible formats." }
+        val thumbnails = details.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val bestThumbnail = thumbnails?.objects()?.maxByOrNull { it.optInt("width") * it.optInt("height") }
+            ?.optString("url")?.takeIf { it.startsWith("https://") }
+        return JSONObject().put("id", id).put("title", details.getString("title"))
+            .put("uploader", details.optString("author")).put("channel", details.optString("author"))
+            .put("duration", duration).put("formats", JSONArray(formats)).put("nativePlayback", true)
+            .put("webpage_url", "https://www.youtube.com/watch?v=$id")
+            .put("thumbnail", bestThumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+            .put("thumbnails", thumbnails)
+    }
+
     suspend fun playable(info: JSONObject): JSONObject = accessibleAudio(info, ::probe)
 
     /** Probe the very same progressive representation and public headers that Klang will open. */

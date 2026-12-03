@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 /** Spotify web catalog plus playlist mutations; the host deals only in generic catalog entities. */
 internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
-    private val podcasts = PodcastCatalog()
+    private val podcasts = PodcastCatalog(context)
     private val vault get() = AccountVault.get(context)
     private val userId get() = vault.get("spotify_user_id")
     private fun id(value: String, kind: String): String = value.removePrefix("spotify:$kind:").also {
@@ -37,6 +37,14 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
             return JSONObject().put("sourceStatus", RecordingDatabase.get(context).status(CatalogCodec.importSong(item), account).toJson(item))
                 .put("accountRevision", account)
         }
+        // Batch YouTube 16:9 thumbnail lookup for podcast episode lists (fast native YouTube search, no Spotify session needed).
+        if (operation == "lookup" && args.optBoolean("thumbnails")) {
+            val items = args.optJSONArray("items")?.objects().orEmpty().take(50)
+            val resolved = RecordingSources.get(context).resolvePodcastThumbnails(items)
+            val map = JSONObject()
+            resolved.forEach { (k, v) -> map.put(k, v) }
+            return CatalogCodec.page("Thumbnails", emptyList()).put("thumbnails", map)
+        }
         return SpotifySession.use(context, mutation = operation.startsWith("playlist.") || operation.startsWith("library.")) {
             if (args.has("accountRevision")) require(args.getString("accountRevision") == vault.revision("spotify")) {
                 "The Spotify account changed. Refresh before editing this library."
@@ -48,6 +56,7 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
             val offset = args.optInt("offset").coerceAtLeast(0)
             val limit = args.optInt("limit", 50).coerceIn(1, 100)
             val podcastRequest = when {
+                operation == "home" && args.optString("kind") == "podcast" -> podcasts.home(limit)
                 operation == "search" && args.optString("kind") == "podcast" -> podcasts.search(args.getString("query"), offset, limit)
                 operation == "library" && args.optString("kind") in setOf("show", "episode") -> podcasts.library(args.getString("kind"), offset, limit)
                 operation == "lookup" && (args.optString("id").startsWith("spotify:show:") || args.optString("id").startsWith("spotify:episode:")) -> podcasts.lookup(args.getString("id"), offset, limit)
@@ -57,7 +66,7 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
             when (operation) {
                 "home" -> {
                     val home = Spotify.home().getOrThrow()
-                    val items = home.sections.flatMap { section -> section.items.map { item ->
+                    val items = home.sections.flatMap { section -> section.items.mapNotNull { item ->
                         val entity = when (item) {
                             is SpotifyHomeFeedItem.Playlist -> CatalogCodec.playlist(SpotifyPlaylist(item.id, item.name,
                                 item.description, item.images.ifEmpty { item.imageUrl?.let { listOf(SpotifyImage(it)) }.orEmpty() }), userId)
@@ -65,6 +74,7 @@ internal class SpotifyCatalog(private val context: Context) : SyncCatalog {
                                 artists = item.artists, images = item.images.ifEmpty { item.imageUrl?.let { listOf(SpotifyImage(it)) }.orEmpty() }))
                             is SpotifyHomeFeedItem.Artist -> CatalogCodec.artist(SpotifyArtist(item.id, item.name,
                                 item.images.ifEmpty { item.imageUrl?.let { listOf(SpotifyImage(it)) }.orEmpty() }))
+                            is SpotifyHomeFeedItem.Podcast, is SpotifyHomeFeedItem.Episode -> return@mapNotNull null
                         }
                         entity.put("section", section.title.orEmpty())
                     } }

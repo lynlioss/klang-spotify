@@ -105,15 +105,16 @@ object SpotifyFeedApi {
             java.util.TimeZone
                 .getDefault()
                 .id,
+        facet: String = "",
     ): Result<SpotifyHomeFeed> =
         runCatching {
-            SpotifyGraphqlClient.log("D", "spotifyHome: GQL home() request — timeZone=$timeZone limit=$sectionItemsLimit")
+            SpotifyGraphqlClient.log("D", "spotifyHome: GQL home() request — timeZone=$timeZone limit=$sectionItemsLimit facet=$facet")
             val vars =
                 buildJsonObject {
                     put("homeEndUserIntegration", "INTEGRATION_WEB_PLAYER")
                     put("timeZone", timeZone)
                     put("sp_t", "")
-                    put("facet", "")
+                    put("facet", facet)
                     put("sectionItemsLimit", sectionItemsLimit)
                     put("includeEpisodeContentRatingsV2", false)
                 }

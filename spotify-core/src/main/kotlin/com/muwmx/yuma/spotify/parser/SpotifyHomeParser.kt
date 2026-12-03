@@ -9,6 +9,7 @@ package moe.rukamori.archivetune.spotify.parser
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import moe.rukamori.archivetune.spotify.arr
+import moe.rukamori.archivetune.spotify.bool
 import moe.rukamori.archivetune.spotify.int
 import moe.rukamori.archivetune.spotify.obj
 import moe.rukamori.archivetune.spotify.str
@@ -57,8 +58,80 @@ internal object SpotifyHomeParser {
             "PlaylistResponseWrapper" -> parseHomePlaylist(data)
             "AlbumResponseWrapper" -> parseHomeAlbum(data)
             "ArtistResponseWrapper" -> parseHomeArtist(data)
-            else -> null
+            "PodcastResponseWrapper" -> parseHomePodcast(data)
+            "EpisodeResponseWrapper", "PodcastEpisodeResponseWrapper" -> parseHomeEpisode(data)
+            else -> when (data.str("__typename")) {
+                "Podcast" -> parseHomePodcast(data)
+                "Episode" -> parseHomeEpisode(data)
+                else -> null
+            }
         }
+    }
+
+    fun parseHomePodcast(data: JsonObject): SpotifyHomeFeedItem.Podcast? {
+        val uri = data.str("uri") ?: return null
+        if (!uri.startsWith("spotify:show:")) return null
+        val id = uri.substringAfterLast(":")
+        if (id.isBlank()) return null
+        val images = SpotifyTrackParser.parseGqlImages(data.obj("coverArt")?.arr("sources"))
+        val imageUrl = SpotifyEntityMapper.getBestImage(images)?.url ?: images.firstOrNull()?.url
+        val publisher = data.obj("publisher")?.str("name") ?: data.str("publisher")
+        val totalEpisodes = data.obj("episodesV2")?.int("totalCount") ?: data.int("totalEpisodes") ?: 0
+        return SpotifyHomeFeedItem.Podcast(
+            uri = uri,
+            id = id,
+            name = data.str("name") ?: return null,
+            publisher = publisher,
+            description = data.str("description"),
+            totalEpisodes = totalEpisodes,
+            imageUrl = imageUrl,
+            images = images,
+        )
+    }
+
+    fun parseHomeEpisode(data: JsonObject): SpotifyHomeFeedItem.Episode? {
+        val uri = data.str("uri") ?: return null
+        if (!uri.startsWith("spotify:episode:")) return null
+        val id = uri.substringAfterLast(":")
+        if (id.isBlank()) return null
+        val images = SpotifyTrackParser.parseGqlImages(data.obj("coverArt")?.arr("sources"))
+        val showData = data.obj("podcastV2")?.obj("data") ?: data.obj("podcast")?.obj("data")
+        val showImages = SpotifyTrackParser.parseGqlImages(showData?.obj("coverArt")?.arr("sources"))
+        val bestImages = images.ifEmpty { showImages }
+        val imageUrl = SpotifyEntityMapper.getBestImage(bestImages)?.url ?: bestImages.firstOrNull()?.url
+        val showUri = showData?.str("uri")
+        val showId = showUri?.takeIf { it.startsWith("spotify:show:") }?.substringAfterLast(":")
+        val durationMs = data.obj("duration")?.int("totalMilliseconds")?.toLong()
+            ?: data.obj("duration")?.str("totalMilliseconds")?.toLongOrNull() ?: 0L
+        val releaseDate = data.obj("releaseDate")?.let { date ->
+            date.str("isoString")?.take(10) ?: run {
+                val year = date.int("year") ?: 0
+                if (year <= 0) null else buildString {
+                    append(year.toString().padStart(4, '0'))
+                    val month = date.int("month") ?: 0
+                    val day = date.int("day") ?: 0
+                    if (month > 0) append("-%02d".format(month))
+                    if (day > 0) append("-%02d".format(day))
+                }
+            }
+        }
+        val explicit = data.obj("contentRating")?.str("label").equals("EXPLICIT", ignoreCase = true)
+        val playable = data.obj("playability")?.bool("playable") ?: true
+        return SpotifyHomeFeedItem.Episode(
+            uri = uri,
+            id = id,
+            name = data.str("name") ?: return null,
+            description = data.str("description"),
+            durationMs = durationMs,
+            releaseDate = releaseDate,
+            showId = showId,
+            showName = showData?.str("name"),
+            publisher = showData?.obj("publisher")?.str("name") ?: showData?.str("publisher"),
+            explicit = explicit,
+            playable = playable,
+            imageUrl = imageUrl,
+            images = bestImages,
+        )
     }
 
     fun parseHomePlaylist(data: JsonObject): SpotifyHomeFeedItem.Playlist? {

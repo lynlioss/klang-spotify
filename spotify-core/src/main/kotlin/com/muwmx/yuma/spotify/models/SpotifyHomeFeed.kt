@@ -63,4 +63,31 @@ sealed class SpotifyHomeFeedItem {
         override val imageUrl: String?,
         override val images: List<SpotifyImage> = emptyList(),
     ) : SpotifyHomeFeedItem()
+
+    data class Podcast(
+        override val uri: String,
+        val id: String,
+        val name: String,
+        val publisher: String?,
+        val description: String?,
+        val totalEpisodes: Int = 0,
+        override val imageUrl: String?,
+        override val images: List<SpotifyImage> = emptyList(),
+    ) : SpotifyHomeFeedItem()
+
+    data class Episode(
+        override val uri: String,
+        val id: String,
+        val name: String,
+        val description: String?,
+        val durationMs: Long,
+        val releaseDate: String?,
+        val showId: String?,
+        val showName: String?,
+        val publisher: String?,
+        val explicit: Boolean = false,
+        val playable: Boolean = true,
+        override val imageUrl: String?,
+        override val images: List<SpotifyImage> = emptyList(),
+    ) : SpotifyHomeFeedItem()
 }

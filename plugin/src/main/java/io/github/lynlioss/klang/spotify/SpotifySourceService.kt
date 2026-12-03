@@ -72,7 +72,7 @@ class SpotifySourceService : Service() {
                                     }
                                 } else null
                                 sources.resolve(args.getJSONObject("item"), key, args.optBoolean("refresh"), playback,
-                                    trace = trace).also { it.remove("info") }
+                                    trace = trace, quality = args.optString("quality", "auto")).also { it.remove("info") }
                             }
                             else -> withTimeout(85_000) { catalog.call(operation, args) }
                         }
